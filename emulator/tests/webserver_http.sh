@@ -29,7 +29,8 @@ unshare -rn bash -c '
   ip link set lo up 2>/dev/null || true
   log=$(mktemp)
   trap "rm -f \"$log\"" EXIT
-  "$EMU" --wasm "$WASM" --meta "$META" --headless --serve 12 >"$log" 2>&1 &
+  # Y on the first row switches the server on; it listens from then on.
+  "$EMU" --wasm "$WASM" --meta "$META" --headless --keys Y --serve 12 >"$log" 2>&1 &
   emu_pid=$!
 
   # Poll instead of a fixed sleep: fast when the server is up, tolerant on

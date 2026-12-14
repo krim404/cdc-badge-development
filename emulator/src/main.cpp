@@ -107,6 +107,7 @@ int main(int argc, char** argv)
     }
 
     emu::EmulatorOptions options;
+    options.console_out = consoleOut;
     bool                 windowRequested = true;
     bool                 replForced = false;
 

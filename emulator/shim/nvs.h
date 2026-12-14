@@ -46,6 +46,7 @@ esp_err_t nvs_set_blob(nvs_handle_t handle, const char* key, const void* value,
 
 esp_err_t nvs_erase_key(nvs_handle_t handle, const char* key);
 esp_err_t nvs_erase_all(nvs_handle_t handle);
+esp_err_t nvs_get_used_entry_count(nvs_handle_t handle, size_t* used_entries);
 
 /* --- Entry iteration (subset of the ESP-IDF 5.x iterator API) ----------- */
 

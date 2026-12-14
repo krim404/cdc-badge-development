@@ -4,6 +4,13 @@
  *        sockets, HTTPS via mbedTLS. Serves host_api_http.cpp unchanged, so
  *        plugin HTTP requests reach the real internet (FR-035).
  *
+ * open() sends the request head, write() the body, fetch_headers() reads the
+ * response head and reports every header as HTTP_EVENT_ON_HEADER, read()
+ * hands out the de-chunked body. The I/O timeout bounds every receive; a
+ * receive that times out returns -ESP_ERR_HTTP_EAGAIN like ESP-IDF.
+ * shortcut: every open() starts a new connection (the request asks the server
+ * to close it); add connection reuse when keep-alive behaviour must be tested.
+ *
  * Dev-tool trade-off: TLS certificates are NOT verified (the badge trusts
  * ESP-IDF's bundle; shipping and updating a CA store in a dev emulator is out
  * of proportion). A warning is logged once per run. --offline short-circuits
@@ -13,6 +20,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -29,14 +37,19 @@
 #include "mbedtls/ssl.h"
 
 extern "C" {
-#include "esp_crt_bundle.h"
 #include "esp_http_client.h"
 }
+
+#include "cdc_hal/TlsTrust.h"
 
 namespace {
 
 constexpr const char* TAG = "HostHttp";
-constexpr int         kMaxRedirects = 5;
+constexpr size_t      kMaxHeadBytes = 16 * 1024;
+constexpr size_t      kMaxBodyBytes = 16 * 1024 * 1024;
+constexpr size_t      kRecvChunk = 4096;
+constexpr int         kCrLfLen = 2;
+constexpr int         kHexBase = 16;
 
 struct Url {
     bool        https = false;
@@ -76,7 +89,7 @@ class Connection {
 public:
     ~Connection() { close(); }
 
-    bool open(const Url& url, int timeout_ms)
+    bool open(const Url& url)
     {
         mbedtls_net_init(&net_);
         if (mbedtls_net_connect(&net_, url.host.c_str(), url.port.c_str(),
@@ -84,7 +97,6 @@ public:
             return false;
         }
         connected_ = true;
-        (void)timeout_ms;
         if (!url.https) {
             return true;
         }
@@ -110,12 +122,13 @@ public:
         }
         mbedtls_ssl_conf_authmode(&conf_, MBEDTLS_SSL_VERIFY_NONE);
         mbedtls_ssl_conf_rng(&conf_, mbedtls_ctr_drbg_random, &drbg_);
+        mbedtls_ssl_conf_read_timeout(&conf_, timeout_ms_);
         if (mbedtls_ssl_setup(&ssl_, &conf_) != 0 ||
             mbedtls_ssl_set_hostname(&ssl_, url.host.c_str()) != 0) {
             return false;
         }
-        mbedtls_ssl_set_bio(&ssl_, &net_, mbedtls_net_send, mbedtls_net_recv,
-                            nullptr);
+        mbedtls_ssl_set_bio(&ssl_, &net_, mbedtls_net_send, nullptr,
+                            mbedtls_net_recv_timeout);
         int rc;
         while ((rc = mbedtls_ssl_handshake(&ssl_)) != 0) {
             if (rc != MBEDTLS_ERR_SSL_WANT_READ && rc != MBEDTLS_ERR_SSL_WANT_WRITE) {
@@ -144,11 +157,22 @@ public:
         return true;
     }
 
+    /// Receive timeout in ms for the next reads; 0 waits forever.
+    void setTimeout(uint32_t ms)
+    {
+        timeout_ms_ = ms;
+        if (tls_) {
+            mbedtls_ssl_conf_read_timeout(&conf_, ms);
+        }
+    }
+
+    /// \return bytes read, 0 at end of stream, MBEDTLS_ERR_SSL_TIMEOUT on
+    ///         timeout, another negative value on error.
     int read(uint8_t* buf, size_t len)
     {
         for (;;) {
             int rc = tls_ ? mbedtls_ssl_read(&ssl_, buf, len)
-                          : mbedtls_net_recv(&net_, buf, len);
+                          : mbedtls_net_recv_timeout(&net_, buf, len, timeout_ms_);
             if (rc == MBEDTLS_ERR_SSL_WANT_READ || rc == MBEDTLS_ERR_SSL_WANT_WRITE) {
                 continue;
             }
@@ -183,6 +207,7 @@ private:
     mbedtls_ctr_drbg_context drbg_;
     bool                     tls_ = false;
     bool                     connected_ = false;
+    uint32_t                 timeout_ms_ = 0;
 };
 
 }  // namespace
@@ -192,10 +217,16 @@ struct esp_http_client {
     std::string                        url;
     esp_http_client_method_t           method = HTTP_METHOD_GET;
     std::map<std::string, std::string> headers;
-    std::string                        body;
+    int                                timeout_ms = 0;
+    std::unique_ptr<Connection>        conn;
+    std::vector<uint8_t>               received;  ///< bytes after the response head
     int                                status = 0;
-    int64_t                            content_length = -1;
-    std::vector<uint8_t>               response;
+    int64_t                            content_length = -1;  ///< -1: not announced
+    bool                               chunked = false;
+    bool                               body_read = false;
+    bool                               complete = false;
+    bool                               timed_out = false;
+    std::vector<uint8_t>               body;
     size_t                             read_pos = 0;
 };
 
@@ -219,152 +250,122 @@ const char* methodName(esp_http_client_method_t method)
     }
 }
 
-void fireOnData(esp_http_client* c, const uint8_t* data, size_t len)
+void fireEvent(esp_http_client* c, esp_http_client_event_id_t id, char* key = nullptr,
+               char* value = nullptr)
 {
-    if (!c->config.event_handler || len == 0) {
+    if (!c->config.event_handler) {
         return;
     }
     esp_http_client_event_t evt = {};
-    evt.event_id = HTTP_EVENT_ON_DATA;
+    evt.event_id = id;
     evt.client = c;
-    evt.data = const_cast<uint8_t*>(data);
-    evt.data_len = static_cast<int>(len);
     evt.user_data = c->config.user_data;
+    evt.header_key = key;
+    evt.header_value = value;
     (void)c->config.event_handler(&evt);
 }
 
-/// Parse "HTTP/1.1 200 OK\r\nheaders\r\n\r\n" + body; handles Content-Length
-/// and chunked transfer encoding (the two encodings that occur in practice).
-bool performOnce(esp_http_client* c, const std::string& url, std::string& redirect)
+/// Receive more bytes into `out`. \return bytes read, 0 at end of stream,
+/// -1 on error; sets c->timed_out on a receive timeout.
+int receive(esp_http_client* c, std::vector<uint8_t>& out)
 {
-    Url parsed;
-    if (!parseUrl(url, parsed)) {
-        LOG_W(TAG, "unsupported URL: %s", url.c_str());
-        return false;
+    uint8_t   chunk[kRecvChunk];
+    const int n = c->conn->read(chunk, sizeof(chunk));
+    if (n > 0) {
+        out.insert(out.end(), chunk, chunk + n);
+        return n;
     }
-    Connection conn;
-    if (!conn.open(parsed, c->config.timeout_ms)) {
-        LOG_W(TAG, "connect to %s:%s failed", parsed.host.c_str(),
-              parsed.port.c_str());
-        return false;
+    if (n == MBEDTLS_ERR_SSL_TIMEOUT) {
+        c->timed_out = true;
+        return -1;
     }
+    return n == 0 ? 0 : -1;
+}
 
-    std::string request = std::string(methodName(c->method)) + " " + parsed.path +
-                          " HTTP/1.1\r\nHost: " + parsed.host +
-                          "\r\nConnection: close\r\nAccept-Encoding: identity\r\n";
-    bool haveUa = false;
-    for (const auto& [key, value] : c->headers) {
-        request += key + ": " + value + "\r\n";
-        if (strcasecmp(key.c_str(), "User-Agent") == 0) {
-            haveUa = true;
-        }
-    }
-    if (!haveUa) {
-        request += "User-Agent: cdc-badge-emulator\r\n";
-    }
-    if (!c->body.empty() || c->method == HTTP_METHOD_POST ||
-        c->method == HTTP_METHOD_PUT) {
-        char lenHeader[48];
-        snprintf(lenHeader, sizeof(lenHeader), "Content-Length: %zu\r\n",
-                 c->body.size());
-        request += lenHeader;
-    }
-    request += "\r\n";
-    request += c->body;
-
-    if (!conn.writeAll(reinterpret_cast<const uint8_t*>(request.data()),
-                       request.size())) {
-        return false;
-    }
-
-    // Read the full response (Connection: close), then split head/body.
-    std::vector<uint8_t> raw;
-    uint8_t              chunk[4096];
+/// Decode a complete chunked body into `out`. \return false while the
+/// terminating zero-length chunk has not arrived.
+bool dechunk(const std::vector<uint8_t>& raw, std::vector<uint8_t>& out)
+{
+    out.clear();
+    size_t pos = 0;
     for (;;) {
-        const int n = conn.read(chunk, sizeof(chunk));
+        size_t lineEnd = pos;
+        while (lineEnd + 1 < raw.size() &&
+               !(raw[lineEnd] == '\r' && raw[lineEnd + 1] == '\n')) {
+            ++lineEnd;
+        }
+        if (lineEnd + 1 >= raw.size()) {
+            return false;
+        }
+        const std::string sizeLine(raw.begin() + static_cast<long>(pos),
+                                   raw.begin() + static_cast<long>(lineEnd));
+        const unsigned long chunkLen = strtoul(sizeLine.c_str(), nullptr, kHexBase);
+        pos = lineEnd + kCrLfLen;
+        if (chunkLen == 0) {
+            return true;
+        }
+        if (pos + chunkLen + kCrLfLen > raw.size()) {
+            return false;
+        }
+        out.insert(out.end(), raw.begin() + static_cast<long>(pos),
+                   raw.begin() + static_cast<long>(pos + chunkLen));
+        pos += chunkLen + kCrLfLen;
+    }
+}
+
+/// Whether `raw` holds the whole body announced by the response head.
+bool bodyComplete(esp_http_client* c, const std::vector<uint8_t>& raw)
+{
+    if (c->chunked) {
+        return dechunk(raw, c->body);
+    }
+    if (c->content_length >= 0 &&
+        raw.size() >= static_cast<size_t>(c->content_length)) {
+        c->body.assign(raw.begin(), raw.begin() + static_cast<long>(c->content_length));
+        return true;
+    }
+    return false;
+}
+
+/// Receive the body until it is complete, the stream ends or a receive
+/// fails, then keep it for read().
+void readWholeBody(esp_http_client* c)
+{
+    c->body_read = true;
+    std::vector<uint8_t> raw = std::move(c->received);
+    while (!(c->complete = bodyComplete(c, raw))) {
+        if (raw.size() > kMaxBodyBytes) {
+            LOG_W(TAG, "response body exceeds %zu bytes", kMaxBodyBytes);
+            break;
+        }
+        const int n = receive(c, raw);
+        if (n == 0 && !c->chunked && c->content_length < 0) {
+            // A body without length or chunking ends with the connection.
+            c->body = std::move(raw);
+            c->complete = true;
+            break;
+        }
         if (n <= 0) {
+            if (!c->chunked) {
+                c->body = std::move(raw);
+            }
             break;
         }
-        raw.insert(raw.end(), chunk, chunk + n);
-        if (raw.size() > 16 * 1024 * 1024) {
-            LOG_W(TAG, "response exceeds 16 MiB - truncating");
-            break;
-        }
     }
-    const std::string headText(reinterpret_cast<char*>(raw.data()),
-                               raw.size() > 8192 ? 8192 : raw.size());
-    const size_t      headEnd = headText.find("\r\n\r\n");
-    if (headEnd == std::string::npos) {
-        return false;
-    }
-    if (sscanf(headText.c_str(), "HTTP/%*d.%*d %d", &c->status) != 1) {
-        return false;
-    }
+}
 
-    // Location header for redirects.
-    redirect.clear();
-    if (c->status >= 300 && c->status < 400) {
-        size_t pos = headText.find("\r\nLocation:");
-        if (pos == std::string::npos) {
-            pos = headText.find("\r\nlocation:");
-        }
-        if (pos != std::string::npos) {
-            pos = headText.find(':', pos + 2) + 1;
-            const size_t end = headText.find("\r\n", pos);
-            redirect = headText.substr(pos, end - pos);
-            redirect.erase(0, redirect.find_first_not_of(' '));
-        }
+std::string trim(const std::string& text)
+{
+    const size_t first = text.find_first_not_of(" \t");
+    if (first == std::string::npos) {
+        return {};
     }
-
-    const bool chunked = headText.find("chunked") != std::string::npos;
-    std::vector<uint8_t> body(raw.begin() + static_cast<long>(headEnd + 4),
-                              raw.end());
-    if (chunked) {
-        // De-chunk: <hex len>\r\n<data>\r\n ... 0\r\n\r\n
-        std::vector<uint8_t> decoded;
-        size_t               pos = 0;
-        while (pos < body.size()) {
-            size_t lineEnd = pos;
-            while (lineEnd + 1 < body.size() &&
-                   !(body[lineEnd] == '\r' && body[lineEnd + 1] == '\n')) {
-                ++lineEnd;
-            }
-            const unsigned long chunkLen = strtoul(
-                reinterpret_cast<const char*>(body.data()) + pos, nullptr, 16);
-            if (chunkLen == 0) {
-                break;
-            }
-            pos = lineEnd + 2;
-            if (pos + chunkLen > body.size()) {
-                break;
-            }
-            decoded.insert(decoded.end(), body.begin() + static_cast<long>(pos),
-                           body.begin() + static_cast<long>(pos + chunkLen));
-            pos += chunkLen + 2;
-        }
-        body.swap(decoded);
-    }
-
-    c->response = std::move(body);
-    // The full body is buffered (and de-chunked) by the time perform()
-    // returns, so the effective content length is always known - unlike
-    // ESP-IDF's streaming client, which reports -1 for chunked transfers.
-    // Reporting the real size is strictly more useful to plugins and avoids
-    // (size_t)-1 blowing up the SDK's usize-based reader.
-    c->content_length = static_cast<int64_t>(c->response.size());
-    c->read_pos = 0;
-    return true;
+    return text.substr(first, text.find_last_not_of(" \t") - first + 1);
 }
 
 }  // namespace
 
 extern "C" {
-
-esp_err_t esp_crt_bundle_attach(void* conf)
-{
-    (void)conf;
-    return ESP_OK;
-}
 
 esp_http_client_handle_t esp_http_client_init(const esp_http_client_config_t* config)
 {
@@ -375,6 +376,7 @@ esp_http_client_handle_t esp_http_client_init(const esp_http_client_config_t* co
     client->config = *config;
     client->url = config->url;
     client->method = config->method;
+    client->timeout_ms = config->timeout_ms;
     return client;
 }
 
@@ -388,6 +390,16 @@ esp_err_t esp_http_client_set_url(esp_http_client_handle_t client, const char* u
 {
     if (!client || !url) {
         return ESP_ERR_INVALID_ARG;
+    }
+    if (url[0] == '/') {
+        // Same-origin redirect target: keep scheme and authority.
+        Url parsed;
+        if (!parseUrl(client->url, parsed)) {
+            return ESP_ERR_INVALID_ARG;
+        }
+        const std::string scheme = parsed.https ? "https://" : "http://";
+        client->url = scheme + parsed.host + ":" + parsed.port + url;
+        return ESP_OK;
     }
     client->url = url;
     return ESP_OK;
@@ -413,40 +425,136 @@ esp_err_t esp_http_client_set_header(esp_http_client_handle_t client,
     return ESP_OK;
 }
 
-esp_err_t esp_http_client_set_post_field(esp_http_client_handle_t client,
-                                         const char* data, int len)
+esp_err_t esp_http_client_delete_header(esp_http_client_handle_t client, const char* key)
 {
-    if (!client || (!data && len)) {
+    if (!client || !key) {
         return ESP_ERR_INVALID_ARG;
     }
-    client->body.assign(data ? data : "", static_cast<size_t>(len));
+    client->headers.erase(key);
     return ESP_OK;
 }
 
-esp_err_t esp_http_client_perform(esp_http_client_handle_t client)
+esp_err_t esp_http_client_set_timeout_ms(esp_http_client_handle_t client, int timeout_ms)
 {
     if (!client) {
         return ESP_ERR_INVALID_ARG;
     }
+    client->timeout_ms = timeout_ms;
+    if (client->conn) {
+        client->conn->setTimeout(static_cast<uint32_t>(timeout_ms));
+    }
+    return ESP_OK;
+}
+
+esp_err_t esp_http_client_open(esp_http_client_handle_t client, int write_len)
+{
+    if (!client || write_len < 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    (void)esp_http_client_close(client);
     if (emu::HostWifi::isOffline()) {
         LOG_W(TAG, "--offline: request to %s fails with a network error",
               client->url.c_str());
         return ESP_FAIL;
     }
-    std::string url = client->url;
-    for (int hop = 0; hop <= kMaxRedirects; ++hop) {
-        std::string redirect;
-        if (!performOnce(client, url, redirect)) {
+    Url parsed;
+    if (!parseUrl(client->url, parsed)) {
+        LOG_W(TAG, "unsupported URL: %s", client->url.c_str());
+        return ESP_FAIL;
+    }
+    client->conn.reset(new Connection());
+    client->conn->setTimeout(static_cast<uint32_t>(client->timeout_ms));
+    if (!client->conn->open(parsed)) {
+        LOG_W(TAG, "connect to %s:%s failed", parsed.host.c_str(), parsed.port.c_str());
+        client->conn.reset();
+        return ESP_FAIL;
+    }
+    fireEvent(client, HTTP_EVENT_ON_CONNECTED);
+
+    std::string request = std::string(methodName(client->method)) + " " + parsed.path +
+                          " HTTP/1.1\r\nConnection: close\r\nAccept-Encoding: identity\r\n";
+    bool haveHost = false;
+    bool haveUa = false;
+    for (const auto& [key, value] : client->headers) {
+        request += key + ": " + value + "\r\n";
+        haveHost = haveHost || strcasecmp(key.c_str(), "Host") == 0;
+        haveUa = haveUa || strcasecmp(key.c_str(), "User-Agent") == 0;
+    }
+    if (!haveHost) {
+        request += "Host: " + parsed.host + "\r\n";
+    }
+    if (!haveUa) {
+        request += "User-Agent: cdc-badge-emulator\r\n";
+    }
+    if (write_len > 0 || client->method == HTTP_METHOD_POST ||
+        client->method == HTTP_METHOD_PUT) {
+        request += "Content-Length: " + std::to_string(write_len) + "\r\n";
+    }
+    request += "\r\n";
+    if (!client->conn->writeAll(reinterpret_cast<const uint8_t*>(request.data()),
+                                request.size())) {
+        (void)esp_http_client_close(client);
+        return ESP_FAIL;
+    }
+    fireEvent(client, HTTP_EVENT_HEADERS_SENT);
+    return ESP_OK;
+}
+
+int esp_http_client_write(esp_http_client_handle_t client, const char* buffer, int len)
+{
+    if (!client || !client->conn || !buffer || len < 0) {
+        return -1;
+    }
+    return client->conn->writeAll(reinterpret_cast<const uint8_t*>(buffer),
+                                  static_cast<size_t>(len))
+               ? len
+               : -1;
+}
+
+int64_t esp_http_client_fetch_headers(esp_http_client_handle_t client)
+{
+    if (!client || !client->conn) {
+        return ESP_FAIL;
+    }
+    std::vector<uint8_t> raw;
+    size_t               headEnd = std::string::npos;
+    while (headEnd == std::string::npos) {
+        if (raw.size() > kMaxHeadBytes) {
             return ESP_FAIL;
         }
-        if (redirect.empty() || client->config.disable_auto_redirect) {
-            fireOnData(client, client->response.data(), client->response.size());
-            return ESP_OK;
+        if (receive(client, raw) <= 0) {
+            return client->timed_out ? -ESP_ERR_HTTP_EAGAIN : ESP_FAIL;
         }
-        url = redirect;
+        const std::string text(raw.begin(), raw.end());
+        headEnd = text.find("\r\n\r\n");
     }
-    LOG_W(TAG, "too many redirects for %s", client->url.c_str());
-    return ESP_FAIL;
+    const std::string head(raw.begin(), raw.begin() + static_cast<long>(headEnd));
+    client->received.assign(raw.begin() + static_cast<long>(headEnd + 4), raw.end());
+    if (sscanf(head.c_str(), "HTTP/%*d.%*d %d", &client->status) != 1) {
+        return ESP_FAIL;
+    }
+    size_t lineStart = head.find("\r\n");
+    while (lineStart != std::string::npos) {
+        lineStart += kCrLfLen;
+        const size_t lineEnd = head.find("\r\n", lineStart);
+        const std::string line = head.substr(lineStart, lineEnd - lineStart);
+        lineStart = lineEnd;
+        const size_t colon = line.find(':');
+        if (colon == std::string::npos) {
+            continue;
+        }
+        std::string key = trim(line.substr(0, colon));
+        std::string value = trim(line.substr(colon + 1));
+        if (strcasecmp(key.c_str(), "Content-Length") == 0) {
+            client->content_length = strtoll(value.c_str(), nullptr, 10);
+        } else if (strcasecmp(key.c_str(), "Transfer-Encoding") == 0 &&
+                   strcasecmp(value.c_str(), "chunked") == 0) {
+            client->chunked = true;
+        }
+        fireEvent(client, HTTP_EVENT_ON_HEADER, key.data(), value.data());
+    }
+    // ESP-IDF reports 0 for a body without a Content-Length.
+    return client->chunked || client->content_length < 0 ? 0 : client->content_length;
 }
 
 int esp_http_client_get_status_code(esp_http_client_handle_t client)
@@ -454,22 +562,60 @@ int esp_http_client_get_status_code(esp_http_client_handle_t client)
     return client ? client->status : 0;
 }
 
-int64_t esp_http_client_get_content_length(esp_http_client_handle_t client)
-{
-    return client ? client->content_length : -1;
-}
-
 int esp_http_client_read(esp_http_client_handle_t client, char* buffer, int len)
 {
-    if (!client || !buffer || len <= 0) {
-        return -1;
+    if (!client || !client->conn || !buffer || len <= 0) {
+        return ESP_FAIL;
     }
-    const size_t remaining = client->response.size() - client->read_pos;
+    if (!client->body_read) {
+        readWholeBody(client);
+    }
+    const size_t remaining = client->body.size() - client->read_pos;
+    if (remaining == 0) {
+        return client->timed_out ? -ESP_ERR_HTTP_EAGAIN : 0;
+    }
     const size_t n = remaining < static_cast<size_t>(len) ? remaining
                                                           : static_cast<size_t>(len);
-    memcpy(buffer, client->response.data() + client->read_pos, n);
+    memcpy(buffer, client->body.data() + client->read_pos, n);
     client->read_pos += n;
     return static_cast<int>(n);
 }
 
+bool esp_http_client_is_complete_data_received(esp_http_client_handle_t client)
+{
+    return client && client->complete && client->read_pos == client->body.size();
+}
+
+esp_err_t esp_http_client_close(esp_http_client_handle_t client)
+{
+    if (!client) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (client->conn) {
+        client->conn.reset();
+        fireEvent(client, HTTP_EVENT_DISCONNECTED);
+    }
+    client->received.clear();
+    client->status = 0;
+    client->content_length = -1;
+    client->chunked = false;
+    client->body_read = false;
+    client->complete = false;
+    client->timed_out = false;
+    client->body.clear();
+    client->read_pos = 0;
+    return ESP_OK;
+}
+
 }  // extern "C"
+
+namespace cdc::hal {
+
+esp_err_t attachTlsTrust(void* conf)
+{
+    // No trust store off-device: certificates are not verified (see above).
+    (void)conf;
+    return ESP_OK;
+}
+
+}  // namespace cdc::hal

@@ -47,8 +47,42 @@ PinManager& PinManager::instance()
     return manager;
 }
 
-bool PinManager::isBadgeBlocked() const { return false; }
+PinManager::BadgeBlock PinManager::getBadgeBlock() const { return BadgeBlock::NONE; }
+
+uint8_t PinManager::getBadgeRetries() const { return MAX_RETRIES; }
 
 uint32_t PinManager::getLockoutRemainingMs() const { return 0; }
+
+bool PinManager::isBatteryTooLowToStore() const { return false; }
+
+}  // namespace cdc::core
+
+/* --- ModuleRegistry host definitions: only the lock state exists off-device
+ * (no modules). EmulatorCore unlocks before the plugin starts and follows the
+ * fake lockscreen. --------------------------------------------------------- */
+#include "cdc_core/EventBus.h"
+#include "cdc_core/ModuleRegistry.h"
+
+namespace cdc::core {
+
+ModuleRegistry& ModuleRegistry::instance()
+{
+    static ModuleRegistry registry;
+    return registry;
+}
+
+void ModuleRegistry::dispatchUnlock()
+{
+    locked_.store(false, std::memory_order_release);
+    EventBus::instance().publish(EventType::SYSTEM_UNLOCK, 0);
+}
+
+void ModuleRegistry::dispatchLock()
+{
+    if (locked_.exchange(true, std::memory_order_acq_rel)) {
+        return;
+    }
+    EventBus::instance().publish(EventType::SYSTEM_LOCK, 0);
+}
 
 }  // namespace cdc::core

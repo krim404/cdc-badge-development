@@ -18,6 +18,7 @@
  */
 #include <cstdint>
 #include <cstring>
+#include <new>
 
 #include "cdc_views/ContextMenuView.h"
 #include "cdc_views/ListView.h"
@@ -60,6 +61,16 @@ ui_item_t toNative(wasm_module_inst_t inst, const Wasm32UiItem& item)
     return native;
 }
 
+/// Same check as the firmware's tbuf_ok: `count` items inside the plugin's
+/// linear memory at an address aligned for the item type.
+bool itemsOk(wasm_module_inst_t inst, const void* items, uint32_t count)
+{
+    return items && reinterpret_cast<uintptr_t>(items) % alignof(Wasm32UiItem) == 0 &&
+           wasm_runtime_validate_native_addr(
+               inst, const_cast<void*>(items),
+               static_cast<uint64_t>(count) * sizeof(Wasm32UiItem));
+}
+
 int32_t listCall(wasm_exec_env_t exec_env, const char* title, const void* items,
                  uint32_t count, uint32_t sel, uint32_t menu, bool replace)
 {
@@ -71,13 +82,14 @@ int32_t listCall(wasm_exec_env_t exec_env, const char* title, const void* items,
     if (count > cdc::ui::ListView::MAX_ITEMS) {
         count = cdc::ui::ListView::MAX_ITEMS;
     }
-    if (!wasm_runtime_validate_native_addr(
-            inst, const_cast<void*>(items),
-            static_cast<uint64_t>(count) * sizeof(Wasm32UiItem))) {
+    if (!itemsOk(inst, items, count)) {
         return HOST_ERR_INVALID_ARG;
     }
     const auto* wasmItems = static_cast<const Wasm32UiItem*>(items);
-    auto* native = new ui_item_t[count];
+    auto* native = new (std::nothrow) ui_item_t[count];
+    if (!native) {
+        return HOST_ERR_NO_MEMORY;
+    }
     for (uint32_t i = 0; i < count; ++i) {
         native[i] = toNative(inst, wasmItems[i]);
     }
@@ -117,9 +129,7 @@ int32_t w64_host_ui_push_context_menu(wasm_exec_env_t exec_env, const char* titl
     if (count > kMaxItems) {
         return HOST_ERR_INVALID_ARG;
     }
-    if (!wasm_runtime_validate_native_addr(
-            inst, const_cast<void*>(items),
-            static_cast<uint64_t>(count) * sizeof(Wasm32UiItem))) {
+    if (!itemsOk(inst, items, count)) {
         return HOST_ERR_INVALID_ARG;
     }
     const auto* wasmItems = static_cast<const Wasm32UiItem*>(items);
@@ -138,8 +148,7 @@ int32_t itemCall(wasm_exec_env_t exec_env, uint32_t index, const void* item,
         return HOST_ERR_INVALID_ARG;
     }
     wasm_module_inst_t inst = wasm_runtime_get_module_inst(exec_env);
-    if (!wasm_runtime_validate_native_addr(inst, const_cast<void*>(item),
-                                           sizeof(Wasm32UiItem))) {
+    if (!itemsOk(inst, item, 1)) {
         return HOST_ERR_INVALID_ARG;
     }
     Wasm32UiItem wasmItem;

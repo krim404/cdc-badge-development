@@ -1,6 +1,6 @@
 /**
- * \file driver/ledc.h (host shim) - no-op PWM (backlight/beeper have no host
- * equivalent; the gpio/pwm host-API family is stubbed).
+ * \file driver/ledc.h (host shim) - PWM calls that succeed without an output
+ * (frontlight, plugin PWM on the virtual pins of HostGpio.cpp).
  */
 #pragma once
 
@@ -14,7 +14,18 @@ extern "C" {
 
 typedef enum { LEDC_LOW_SPEED_MODE = 0 } ledc_mode_t;
 typedef enum { LEDC_TIMER_0 = 0, LEDC_TIMER_1, LEDC_TIMER_2, LEDC_TIMER_3 } ledc_timer_t;
-typedef enum { LEDC_CHANNEL_0 = 0, LEDC_CHANNEL_1, LEDC_CHANNEL_2 } ledc_channel_t;
+typedef enum {
+    LEDC_CHANNEL_0 = 0,
+    LEDC_CHANNEL_1,
+    LEDC_CHANNEL_2,
+    LEDC_CHANNEL_3,
+    LEDC_CHANNEL_4,
+    LEDC_CHANNEL_5,
+    LEDC_CHANNEL_6,
+    LEDC_CHANNEL_7,
+    LEDC_CHANNEL_MAX, /* ESP32-S3: 8 low-speed channels */
+} ledc_channel_t;
+typedef enum { LEDC_AUTO_CLK = 0, LEDC_USE_XTAL_CLK } ledc_clk_cfg_t;
 typedef enum { LEDC_TIMER_8_BIT = 8, LEDC_TIMER_10_BIT = 10, LEDC_TIMER_13_BIT = 13 } ledc_timer_bit_t;
 
 typedef struct {

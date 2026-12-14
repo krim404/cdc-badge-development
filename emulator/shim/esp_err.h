@@ -3,6 +3,7 @@
  */
 #pragma once
 
+#include <stddef.h> /* size_t, as ESP-IDF's esp_err.h chain provides */
 #include <stdint.h>
 
 #ifdef __cplusplus

@@ -13,6 +13,7 @@
 #pragma once
 
 #include <cstdint>
+#include <cstdio>
 #include <memory>
 #include <string>
 
@@ -34,6 +35,7 @@ struct EmulatorOptions {
     std::string keys;          ///< scripted keys "1,2,Y,N"; "5!" = long press,
                                ///< "@name[:value]" publishes an EventBus event
     std::string cmd;           ///< plugin command channel payload (plugin_on_cmd)
+    FILE*       console_out = stdout;  ///< console stream: `PLUGIN CMD` replies
     std::string msg_in;        ///< inject this packet file after plugin_on_enter
     std::string fail_prereq;   ///< force this declared prerequisite to fail
     bool        headless = false;
@@ -61,7 +63,8 @@ public:
     /// (ViewStack::dispatchKey); renders if the views marked themselves dirty.
     void injectKey(char key, bool longPress = false);
 
-    /// Deliver the --cmd payload via plugin_on_cmd (FR-008 `cmd`).
+    /// Deliver the --cmd payload via plugin_on_cmd (FR-008 `cmd`) and print
+    /// the reply lines and the status line like the badge's `PLUGIN CMD`.
     void sendCmd(const std::string& payload);
 
     /// Publish a named EventBus event ("usb_disconnected", "battery_low",
@@ -104,7 +107,8 @@ public:
     void renderIfNeeded(bool force = false);
 
     /// Fake lockscreen: leave the plugin like the badge does. With
-    /// capabilities.background the plugin stays loaded and keeps ticking;
+    /// capabilities.background and set_resident(true) the plugin stays
+    /// loaded and keeps ticking;
     /// otherwise it goes through the full unload cycle (on_exit, deinit,
     /// instance destroyed) and unlock() reloads it from scratch - so both
     /// residency paths are testable off-device. Publishes SYSTEM_LOCK.
@@ -135,6 +139,9 @@ private:
     /// on_exit + prerequisite release + deinit + destroy the instance,
     /// keeping the runtime alive (the badge's teardownPlugin equivalent).
     void unloadPluginInstance();
+    /// One firmware tick at `uptimeMs`: plugin actions and plugin_on_tick
+    /// with the host API pumps, the main-task pump, alarms, view ticks.
+    void tickOnce(uint64_t uptimeMs);
     /// Run a pending lock() transition; must only be called when no plugin
     /// WASM frame is on the stack.
     void processPendingLock();

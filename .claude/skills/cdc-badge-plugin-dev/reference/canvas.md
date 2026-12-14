@@ -5,6 +5,11 @@ host owns input for any focused widget. Use it when no host view (`ui-views.md`)
 fits. Source of truth: `vendor/cdc-badge-plugins/sdk/cdc-badge-plugin/src/canvas.rs`
 (module `canvas`, no capability required). Working layout: `examples/sci_calc`.
 
+Every canvas call returns `Result` (draw calls `Result<()>`): use `?` in a
+function that returns `Result`, or `log::if_err` in an export. The snippets
+below leave the result out for brevity. Outside the foreground plugin of an
+unlocked badge `push` returns `Err(Busy)` and the other calls `Err(NotFound)`.
+
 **Read the E-Paper discipline in `pitfalls.md` first**: 296×128, ~100-300 ms per
 partial refresh, ghosting. Redraw only when a shown value changes - never per tick.
 
@@ -37,7 +42,7 @@ canvas::set_text_size(size: u8);                        // 1..3 multiplier
 canvas::set_text_inverted(inverted: bool);              // true = white text (over black)
 canvas::draw_text(x: i16, y: i16, text);
 canvas::draw_text_aligned(x: i16, y: i16, w: i16, text, align: u8);  // ALIGN_LEFT/CENTER/RIGHT
-canvas::pick_font_that_fits(text, max_width_px: i16, candidates: &[u8]) -> Option<u8>;
+canvas::pick_font_that_fits(text, max_width_px: i16, candidates: &[u8]) -> Result<u8>;
 ```
 
 Font ids (codepage matters for non-ASCII):
@@ -62,7 +67,6 @@ exceptions (`0x0A` / `0x0D`) are in `ui-views.md` (Icons & symbols).
 
 ```rust
 canvas::draw_rect(x, y, w, h, filled: bool);   // filled = solid black, else outline
-canvas::invert_rect(x, y, w, h);               // flip pixels in the rect (selection/highlight)
 canvas::hline(x, y, w);                         // horizontal line (dividers)
 canvas::vline(x, y, h);                         // vertical line
 ```
@@ -116,6 +120,47 @@ Throttle steps yourself in `plugin_on_tick` (fires every ~50 ms - do NOT step
 every tick; ~2-3 steps/s is the panel's practical limit) and stop animating
 when the value/scene is static.
 
+## Frame sequences (firmware-paced flip-book)
+
+For a short fixed animation (a pulse, a padlock, a loading figure) hand the
+firmware a set of 1-bpp frames and let it play them; it owns the pacing and the
+refreshes, and a frame advances only once it is on the panel.
+
+```rust
+canvas::frame_bytes(width: u16, height: u16) -> usize;      // bytes of one frame (rows byte-padded)
+canvas::frames_set(width: u16, height: u16, bitmaps: &[u8]) -> Result<u32>;  // frames back to back, returns count
+canvas::frames_play(first: u32, length: u32, backward: bool, frame_ms: u32,
+                    x: i16, y: i16, final_refresh: canvas::FinalRefresh) -> Result<()>;
+canvas::frames_skip() -> Result<()>;     // jump to the final frame, fires FRAMES_DONE (NotFound if none runs)
+canvas::frames_stop() -> Result<()>;     // stop without final frame or event
+canvas::frames_state() -> Option<u32>;   // frame shown now, None when nothing plays
+```
+
+Contract:
+- At most `FRAMES_MAX_COUNT` (16) frames, each at most `body_size()`; the host
+  keeps a copy until the next `frames_set` or until the canvas is popped.
+  `frames_set` returns `Err(Busy)` while a sequence plays.
+- `frame_ms` is `FRAMES_MIN_FRAME_MS` (200) to `FRAMES_MAX_FRAME_MS` (60000);
+  `FRAMES_DEFAULT_FRAME_MS` (800) is about one partial refresh.
+- A frame replaces its whole box at body-local `(x, y)`. After the last frame
+  the canvas content shows again as the final frame (`FinalRefresh::Partial`,
+  `Full` or `Settle`), so draw and commit the resting picture before playing.
+- Any key and any view or modal covering the canvas skip to the final frame
+  (the key still reaches the plugin). Subscribe to `event::FRAMES_DONE` to
+  learn the end: `user_data` 1 = skipped, 0 = played out; it reaches the
+  foreground plugin only. Toasts wait while a sequence plays.
+
+Pattern (from `examples/canvas_demo` page 11, which replays on every
+`FRAMES_DONE` with `user_data == 0`):
+
+```rust
+canvas::draw_bitmap(x, y, W, H, &rest)?;   // the final frame
+canvas::commit(false)?;
+canvas::frames_set(W, H, &frames)?;
+canvas::frames_play(1, 3, false, canvas::FRAMES_DEFAULT_FRAME_MS, x, y,
+                    canvas::FinalRefresh::Partial)?;
+```
+
 ## Canvas widgets (host-driven input)
 
 Optional inline widgets the host focuses and drives, so you do not parse keystrokes
@@ -126,9 +171,9 @@ canvas::add_slider(widget_id, min, max, initial, step);  // left/right key steps
 canvas::add_text(widget_id, max_len: u16, initial: Option<&str>);  // T9 text field
 canvas::add_button(widget_id);                           // Y on focus = committed
 canvas::remove_widget(widget_id);
-canvas::set_value(widget_id, value);  canvas::get_value(widget_id) -> Option<i32>;
-canvas::set_text(widget_id, text);    canvas::get_text(widget_id, max_len) -> Option<String>;
-canvas::set_focus(widget_id);         canvas::get_focus() -> u32;   // 0 = none (keys go to plugin)
+canvas::set_value(widget_id, value);  canvas::get_value(widget_id) -> Result<i32>;
+canvas::set_text(widget_id, text);    canvas::get_text(widget_id, max_len) -> Result<String>;
+canvas::set_focus(widget_id);         canvas::get_focus() -> Result<u32>;   // 0 = none (keys go to plugin)
 canvas::set_key_repeat(initial_ms, repeat_ms);   // held-key auto-repeat
 canvas::set_long_press_action(action_id);        // 0 disables; see below
 ```

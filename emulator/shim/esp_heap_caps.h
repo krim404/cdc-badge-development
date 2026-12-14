@@ -7,6 +7,11 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
+#if defined(__APPLE__)
+#include <malloc/malloc.h>
+#else
+#include <malloc.h>
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -39,6 +44,18 @@ static inline void* heap_caps_realloc(void* ptr, size_t size, uint32_t caps)
 }
 
 static inline void heap_caps_free(void* ptr) { free(ptr); }
+
+/* Usable size of a live allocation (at least the requested size). */
+static inline size_t heap_caps_get_allocated_size(void* ptr)
+{
+#if defined(__APPLE__)
+    return malloc_size(ptr);
+#elif defined(_WIN32)
+    return _msize(ptr);
+#else
+    return malloc_usable_size(ptr);
+#endif
+}
 
 static inline size_t heap_caps_get_free_size(uint32_t caps)
 {

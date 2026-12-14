@@ -286,4 +286,29 @@ void winkBacklight(uint8_t count, uint16_t period_ms)
     (void)period_ms;
 }
 
+namespace {
+
+/// Whether an alert drives the frontlight (alertBacklight until restore).
+bool g_alertActive = false;
+
+}  // namespace
+
+void alertBacklight(bool on)
+{
+    // No frontlight off-device: the console marks the start of the blinking.
+    (void)on;
+    if (!g_alertActive) {
+        g_alertActive = true;
+        fprintf(stderr, "I (HostDisplay) frontlight blinks (alert)\n");
+    }
+}
+
+void restoreBacklight()
+{
+    if (g_alertActive) {
+        g_alertActive = false;
+        fprintf(stderr, "I (HostDisplay) frontlight restored\n");
+    }
+}
+
 }  // namespace cdc::hal

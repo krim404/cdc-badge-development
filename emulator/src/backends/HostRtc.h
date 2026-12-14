@@ -32,12 +32,12 @@ public:
     void getTime(struct tm* timeinfo) const override;
     void getTimeStr(char* buf, size_t bufLen) const override;
     void getDateStr(char* buf, size_t bufLen) const override;
-    void setTime(int hour, int minute, int second) override;
-    void setDate(int year, int month, int day) override;
-    void setTimestamp(time_t timestamp) override;
+    bool setTime(int hour, int minute, int second) override;
+    bool setDate(int year, int month, int day) override;
+    bool setTimestamp(time_t timestamp) override;
     time_t getTimestamp() const override;
     bool isTimeSet() const override { return time_set_; }
-    void markTimeSet() override { time_set_ = true; }
+    time_t getLastSetTime() const override { return last_set_; }
     void setTimezoneOffset(int8_t hours) override { tz_offset_ = hours; }
     int8_t getTimezoneOffset() const override { return tz_offset_; }
 
@@ -50,6 +50,7 @@ private:
     time_t                  base_ = kDefaultBase;
     int64_t                 base_uptime_us_ = 0;
     bool                    time_set_ = true;
+    time_t                  last_set_ = 0;  ///< 0 until a setter ran
     int8_t                  tz_offset_ = 0;
     cdc::core::ServiceState state_ = cdc::core::ServiceState::UNINITIALIZED;
 };

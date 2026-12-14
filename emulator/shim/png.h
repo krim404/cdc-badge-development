@@ -23,6 +23,15 @@ extern "C" {
 #define PNG_FORMAT_RGB 2
 #define PNG_FORMAT_RGBA 3
 
+typedef uint32_t png_uint_32;
+
+/* Bytes of an 8-bit image buffer in the image's format, rows packed. */
+#define PNG_IMAGE_SAMPLE_CHANNELS(fmt) \
+    ((fmt) == PNG_FORMAT_GRAY ? 1u : (fmt) == PNG_FORMAT_RGB ? 3u : 4u)
+#define PNG_IMAGE_SIZE(image)                                     \
+    ((size_t)(image).width * (image).height *                     \
+     PNG_IMAGE_SAMPLE_CHANNELS((image).format))
+
 typedef struct {
     uint8_t red;
     uint8_t green;

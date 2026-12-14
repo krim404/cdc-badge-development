@@ -50,7 +50,8 @@ impractical - propose a version that fits instead:
   parsing, or large per-frame data.
 - **Memory:** ~8 MB octal PSRAM is the default pool, but internal SRAM (~512 KB)
   is the real bottleneck. A plugin declares its WASM `linear_memory_kb`
-  (16-4096 KB) - keep buffers small. All plugins and any files they
+  (16-4096 KB) as a hard cap that includes the initial memory (32 KiB stack
+  plus data); keep buffers small. All plugins and any files they
   store share a single **2 MB** vFAT partition; flash is 16 MB total.
 - **Network is modest/slow.** A small HTTP fetch occasionally is fine; large or
   frequent downloads are not, and WiFi must be brought up first (may be absent).
@@ -93,6 +94,7 @@ lock-screen clock, vCard contact exchange) - propose something new instead.
 python tools/badge.py new   <name>          # scaffold a test-ready plugin in plugins/<name>
 python tools/badge.py test  <name>          # cargo test on the host  (write tests first)
 python tools/badge.py build <name>          # cargo build wasm + wasm-opt -> dist/<name>.wasm
+python tools/badge.py emulate <name> [--headless --keys 1,Y --cmd "args" --frames out/]  # run off-device
 python tools/badge.py flash <name> --start --monitor   # upload over USB, start, stream logs
 python tools/badge.py monitor [--seconds N] [--until TEXT]   # read the serial log
 python tools/badge.py list|start <id>|stop|delete <id>       # manage plugins on the device
@@ -112,6 +114,9 @@ try other PINs, repeated wrong attempts lock the badge.
   (`HOST_ERR_NO_CAPABILITY`), manifest invalid, `host_api_level_min` higher than
   the firmware, plugin too large, or auth needed.
 - Only one program can hold the serial port - close the monitor before flashing.
+- Off-device first: `badge emulate` runs the plugin against the real firmware
+  host API (level 0.9) and drawing stack; what it emulates and what it stubs is
+  in **`reference/debugging.md`** (Emulator) and `emulator/README.md`.
 - Full manual playbook (opening the serial port by hand on macOS/Linux/Windows or
   via the VS Code Serial Monitor, the `HOST_ERR_*` table, panics, bisecting):
   **`reference/debugging.md`**.

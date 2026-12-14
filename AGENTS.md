@@ -59,8 +59,7 @@ machine the badge is plugged into. Do not assume USB inside a container.
 
 ## Where to look
 
-- Plugin-dev skill: `.claude/skills/cdc-badge-plugin-dev/` (mirrored to
-  `.agents/skills/`). It covers develop/test/flash/debug and the badge-specific pitfalls.
+- Plugin-dev skill: `.claude/skills/cdc-badge-plugin-dev/`. It covers develop/test/flash/debug and the badge-specific pitfalls.
 - Knowledge hub: `knowledge/index.md` (links into the vendored SDK, host-API
   reference, manifest schema, serial commands, and firmware specs).
 - Spec-driven development: the `specify`/`plan`/`tasks`/`implement` commands are

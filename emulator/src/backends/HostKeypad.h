@@ -4,9 +4,12 @@
  *        scripts and/or the interactive window frontend.
  *
  * Injected keys emit the same press/release callback sequence the TCA9535
- * driver produces, so views and plugin key handling behave as on device.
- * Long-press is delivered explicitly (scripted "5!" syntax or a window key
- *held past the threshold) rather than timed, keeping runs deterministic.
+ * driver produces and land in one event buffer in injection order, so views
+ * and plugin key handling behave as on device. A long press is delivered
+ * explicitly (scripted "5!" syntax or a window key held past the threshold)
+ * rather than timed, keeping runs deterministic; it is buffered as a long
+ * KeyEvent while long-press detection is enabled and as a short press
+ * otherwise, like the driver.
  */
 #pragma once
 
@@ -21,8 +24,9 @@ class HostKeypad : public cdc::hal::IKeypad {
 public:
     static HostKeypad& instance();
 
-    /// Inject a key press (from --keys or the window). Fires the registered
-    /// callback (press + release) and buffers the key for polling consumers.
+    /// Inject a key press (from --keys or the window). A short press fires the
+    /// registered callback (press + release); every press is buffered as a
+    /// KeyEvent for getNextEvent().
     void injectKey(char key, bool longPress = false);
 
     // IService
@@ -36,14 +40,11 @@ public:
     void poll() override {}
     bool isKeyPressed(cdc::hal::Key key) const override;
     cdc::hal::Key getNextKey() override;
+    cdc::hal::KeyEvent getNextEvent() override;
     bool hasKey() const override;
     bool anyKeyDown() const override { return false; }
     void setCallback(cdc::hal::KeyCallback callback) override { callback_ = callback; }
     void setLongPressEnabled(bool enabled, uint32_t thresholdMs) override;
-    void setLongPressCallback(LongPressCallback callback) override
-    {
-        longPressCallback_ = callback;
-    }
     void setKeyRepeat(uint16_t initial_ms, uint16_t period_ms) override
     {
         repeat_initial_ms_ = initial_ms;
@@ -67,9 +68,8 @@ private:
     HostKeypad() = default;
 
     mutable std::mutex      mutex_;
-    std::deque<char>        buffer_;
+    std::deque<cdc::hal::KeyEvent> buffer_;
     cdc::hal::KeyCallback   callback_ = nullptr;
-    LongPressCallback       longPressCallback_ = nullptr;
     bool                    longPressEnabled_ = false;
     uint16_t                repeat_initial_ms_ = 0;
     uint16_t                repeat_period_ms_ = 0;

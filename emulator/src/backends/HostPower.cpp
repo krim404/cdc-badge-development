@@ -54,7 +54,10 @@ public:
     { (void)cb; }
     void update() override {}
     void refresh() override {}
+    bool isWriteSafe() const override { return true; }
+    void notifyUsbHostEnumerated() override {}
     void prepareForSleep() override {}
+    void prepareForDeepSleep() override {}
     void recoverFromSleep() override {}
 
 private:

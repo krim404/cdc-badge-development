@@ -17,16 +17,13 @@ bool HostKeypad::init()
 void HostKeypad::injectKey(char key, bool longPress)
 {
     using cdc::hal::Key;
-    if (longPress && longPressEnabled_ && longPressCallback_) {
-        longPressCallback_(static_cast<Key>(key));
-        return;
-    }
-    if (callback_) {
-        callback_(static_cast<Key>(key), true);
-        callback_(static_cast<Key>(key), false);
+    const cdc::hal::KeyEvent event{static_cast<Key>(key), longPress && longPressEnabled_};
+    if (!event.longPress && callback_) {
+        callback_(event.key, true);
+        callback_(event.key, false);
     }
     std::lock_guard<std::mutex> lock(mutex_);
-    buffer_.push_back(key);
+    buffer_.push_back(event);
 }
 
 bool HostKeypad::isKeyPressed(cdc::hal::Key key) const
@@ -38,12 +35,24 @@ bool HostKeypad::isKeyPressed(cdc::hal::Key key) const
 cdc::hal::Key HostKeypad::getNextKey()
 {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (buffer_.empty()) {
+    // A long press stays buffered for getNextEvent().
+    if (buffer_.empty() || buffer_.front().longPress) {
         return cdc::hal::Key::KEY_NONE;
     }
-    const char key = buffer_.front();
+    const cdc::hal::Key key = buffer_.front().key;
     buffer_.pop_front();
-    return static_cast<cdc::hal::Key>(key);
+    return key;
+}
+
+cdc::hal::KeyEvent HostKeypad::getNextEvent()
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (buffer_.empty()) {
+        return {};
+    }
+    const cdc::hal::KeyEvent event = buffer_.front();
+    buffer_.pop_front();
+    return event;
 }
 
 bool HostKeypad::hasKey() const

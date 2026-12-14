@@ -1,0 +1,20 @@
+{
+  "id": "alarm_probe",
+  "version": "0.1.0",
+  "author": "emulator-tests",
+  "icon": "info",
+  "host_api_level_min": "0.9",
+  "linear_memory_kb": 192,
+  "i18n": {
+    "default_language": "en",
+    "meta": {
+      "name": { "en": "Alarm Probe" },
+      "description": { "en": "Emulator test fixture: sets an alarm and answers PLUGIN CMD." }
+    },
+    "strings": {}
+  },
+  "capabilities": {
+    "alarm": true
+  },
+  "prerequisites": {}
+}

@@ -84,8 +84,9 @@ WifiHandlers& WifiHandlers::instance()
     return handlers;
 }
 
-bool WifiHandlers::acquire()
+bool WifiHandlers::acquire(uint32_t maxWaitMs)
 {
+    (void)maxWaitMs;
     ++holdCount_;
     return true;
 }

@@ -7,7 +7,10 @@ action they fire. Source of truth: `vendor/cdc-badge-plugins/sdk/cdc-badge-plugi
 `canvas.md`; for copy-ready patterns see `codebook.md`.
 
 Signatures below are the Rust SDK wrappers. Open `ui.rs` for the exact generics
-and the `host_ui_*` C signatures in `host_api.h`. All text is UTF-8.
+and the `host_ui_*` C signatures in `host_api.h`. All text is UTF-8. Push, pop
+and update calls return `Result` and fail with `Err(Busy)` unless the caller is
+the foreground plugin of an unlocked badge (not from `plugin_init`, not from a
+background resident); view callbacks reach `plugin_on_action` on the next tick.
 
 ## Pick a view
 
@@ -120,7 +123,7 @@ ui::SliderBuilder::new("Brightness")
     .on_save(ACT_SLIDER)
     .push();
 // in plugin_on_action(ACT_SLIDER, _idx, user_data):
-//   user_data == 1 -> confirmed: let v = ui::consume_input_int();   // Some(value)
+//   user_data == 1 -> confirmed: let v = ui::consume_input_int();   // Ok(Some(value))
 //   user_data == 0 -> cancelled: nothing pending
 ```
 
@@ -153,8 +156,8 @@ picker also delivers the packed RGB in `idx` on confirm.
 ## Reading input payloads
 
 ```rust
-ui::consume_input_int() -> Option<i32>;          // slider / date / time / colour
-ui::consume_input_text(max_len: usize) -> Option<String>;  // T9 / password
+ui::consume_input_int() -> Result<Option<i32>>;          // slider / date / time / colour
+ui::consume_input_text(max_len: usize) -> Result<Option<String>>;  // T9 / password
 ```
 
 Valid only inside the confirm handler (`user_data == 1`). A cancelled input has no
@@ -165,12 +168,12 @@ from cancel if it ignores `user_data`.
 
 ```rust
 ui::pop();                          // pop the top view (you must pop lists/canvas yourself)
-ui::pop_to_plugin();                // pop everything the plugin pushed since on_enter
+ui::pop_to_plugin();                // pop the plugin's own views since on_enter; stops at a system view
 ui::repaint();                      // force a redraw of the current view
 ui::set_footer(text);               // override the footer hint ("" restores default)
 ui::set_view_lifecycle(hide_action_id, show_action_id);  // pause/resume when (un)covered
 ui::set_inactivity(timeout_ms, action_id);   // fire action_id after idle
-ui::wink(count: u8, period_ms: u16);          // blink backlight to identify the badge
+ui::wink(count: u8, period_ms: u16);          // blink backlight to identify the badge; returns at once
 ui::acquire_exclusive()?;  ui::release_exclusive()?;   // claim/release the UI, block others
 ```
 

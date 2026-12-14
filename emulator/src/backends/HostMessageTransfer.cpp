@@ -36,6 +36,7 @@ uint32_t    g_out_seq = 0;
 
 struct LiveHandler {
     cdc::msg::DeliverFn deliver;
+    cdc::msg::AcceptFn  accept;  ///< empty accepts every offer
 };
 
 std::map<std::string, LiveHandler>   g_handlers;
@@ -104,7 +105,11 @@ bool msgInject(const std::string& file, std::string& error)
 
     bool accepted = false;
     auto handler = g_handlers.find(mime->valuestring);
-    if (handler != g_handlers.end() && handler->second.deliver) {
+    if (handler != g_handlers.end() && handler->second.accept &&
+        !handler->second.accept(static_cast<uint32_t>(data.size()))) {
+        // The offer check runs before any byte would be sent on the badge.
+        error = "live handler refused the offer";
+    } else if (handler != g_handlers.end() && handler->second.deliver) {
         // Live handler: the host_api_msg callback stashes the payload; the
         // next plg_msg_pump() on the tick fires the plugin action.
         accepted = handler->second.deliver(data.data(),
@@ -158,14 +163,26 @@ void MessageTransfer::stop()
 }
 
 bool MessageTransfer::registerHandler(const char* mime, const char* descKey,
-                                      DeliverFn deliver)
+                                      DeliverFn deliver, AcceptFn accept)
 {
     (void)descKey;
     if (!mime || !deliver) {
         return false;
     }
-    g_handlers[mime] = LiveHandler{std::move(deliver)};
+    g_handlers[mime] = LiveHandler{std::move(deliver), std::move(accept)};
     return true;
+}
+
+bool MessageTransfer::hasLiveHandler(const char* mime)
+{
+    return mime && g_handlers.count(mime) != 0;
+}
+
+void MessageTransfer::completeDeferredDelivery(bool delivered)
+{
+    // The packet-file sender has no link to report Done or an error on.
+    fprintf(stderr, "I (HostMsg) deferred delivery %s\n",
+            delivered ? "done" : "failed");
 }
 
 void MessageTransfer::unregisterHandler(const char* mime)

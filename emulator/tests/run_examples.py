@@ -4,8 +4,7 @@
 PASS criteria per plugin: the emulator process exits on its own with a defined
 exit code and never crashes (no signal, no timeout). A plugin that *chooses*
 to abort in plugin_init because a declared capability is unavailable
-off-device (grove_blink, gpio_mqtt) is a correct, honest run - the emulator
-kept its contract.
+off-device is a correct, honest run - the emulator kept its contract.
 
 Usage: python emulator/tests/run_examples.py [--offline]
 """
@@ -26,8 +25,8 @@ EXAMPLES = {
     "battery_widget": ["--seconds", "2"],
     "sci_calc": ["--keys", "1,2,3", "--seconds", "1"],
     "mini_messenger": ["--keys", "Y", "--seconds", "1"],
-    "grove_blink": ["--seconds", "1"],   # aborts honestly: gpio unavailable
-    "gpio_mqtt": ["--seconds", "1"],     # aborts honestly: gpio unavailable
+    "grove_blink": ["--seconds", "1"],   # virtual GPIO pins: writes are logged
+    "gpio_mqtt": ["--seconds", "1"],     # virtual GPIO pins: writes are logged
     "news_feed": ["--offline", "--seconds", "2"],  # offline: deterministic error path
 }
 

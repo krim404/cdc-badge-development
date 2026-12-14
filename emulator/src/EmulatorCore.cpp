@@ -11,14 +11,19 @@
 #include "backends/HostDisplay.h"
 #include "backends/HostKeypad.h"
 #include "backends/HostNet.h"
+#include "backends/HostRtc.h"
 #include "backends/HostSecureElement.h"
 #include "backends/LockscreenView.h"
 #include "backends/VirtualClock.h"
 
 #include "cdc_core/EventBus.h"
+#include "cdc_core/ModuleRegistry.h"
+#include "cdc_os_ui/AlarmService.h"
 #include "cdc_ui/I18n.h"
 #include "cdc_ui/ViewStack.h"
+#include "cdc_views/FrameSequencer.h"
 #include "plugin_manager/CapabilityChecker.h"
+#include "plugin_manager/CmdReply.h"
 #include "plugin_manager/LockscreenRegistry.h"
 #include "plugin_manager/Plugin.h"
 #include "plugin_manager/PluginManager.h"
@@ -49,15 +54,15 @@ void emulatorSetActiveBinary(const std::string& id, const std::string& wasmPath,
                              const std::string& langPath);
 }  // namespace cdc::plugin_manager
 
-extern "C" void plg_msg_pump(void);
 extern "C" void plg_msg_on_unload(void* plugin);
-extern "C" void plg_ext_feature_pump(void);
 extern "C" void plg_ext_feature_on_unload(void* plugin);
-extern "C" void plg_net_pump(void);
 extern "C" void plg_net_on_unload(void* plugin);
 extern "C" void plg_surface_on_unload(void* plugin);
 extern "C" void plg_http_on_unload(void* plugin);
 extern "C" void plg_socket_on_unload(void* plugin);
+extern "C" void plg_event_on_unload(void* plugin);
+extern "C" void plg_wifi_on_unload(void* plugin);
+extern "C" void plg_gpio_on_unload(void* plugin);
 
 namespace emu {
 
@@ -75,6 +80,12 @@ constexpr const char* TAG = "EmulatorCore";
 
 /// Firmware plg_tick task cadence (PluginManager.cpp TICK_INTERVAL_MS).
 constexpr int64_t kTickIntervalMs = 50;
+
+/// Status line buffer of `PLUGIN CMD` ("ERR handler -2147483648 truncated").
+constexpr size_t kCmdStatusLineMax = 48;
+
+/// Long-press threshold AppUi configures on the keypad.
+constexpr uint32_t kLongPressThresholdMs = 800;
 
 bool readWholeFile(const std::string& path, std::string& out)
 {
@@ -100,8 +111,9 @@ void reportCapabilities(const cdc::plugin_manager::PluginManifest& mf)
     }
     if (!c.gpio_pins.empty() || !c.pwm_pins.empty() || !c.adc_pins.empty() ||
         !c.i2c_bus.empty() || c.sao || c.grove) {
-        LOG_W(TAG, "gpio/pwm/adc/i2c/sao capabilities are declared but "
-                   "UNAVAILABLE off-device (calls fail cleanly)");
+        LOG_W(TAG, "gpio/pwm/adc/i2c/sao run on VIRTUAL pins off-device: "
+                   "outputs are logged, inputs read their pull level, ADC "
+                   "reads 0, the I2C bus is empty, no SAO is attached");
     }
     if (c.pixel_strip) {
         LOG_W(TAG, "capability 'pixel_strip' is declared but UNAVAILABLE off-device");
@@ -115,9 +127,10 @@ void reportCapabilities(const cdc::plugin_manager::PluginManifest& mf)
                    "packets with --msg-in or the console's msg-in command");
     }
     if (c.background) {
-        LOG_I(TAG, "capability 'background' is emulated (simplified): the "
-                   "plugin stays loaded and keeps ticking while locked (L / "
-                   "'lock' / leaving the plugin view)");
+        LOG_I(TAG, "capability 'background' is emulated (simplified): after "
+                   "lifecycle::set_resident(true) the plugin stays loaded and "
+                   "keeps ticking while locked (L / 'lock' / leaving the "
+                   "plugin view)");
     }
     if (c.autoload || c.prevent_sleep) {
         LOG_W(TAG, "residency capabilities (autoload/prevent_sleep) are NOT "
@@ -253,9 +266,15 @@ bool EmulatorCore::load()
     // Bring the display/UI singletons up before the first host call.
     HostDisplay::instance().init();
     HostKeypad::instance().init();
+    HostKeypad::instance().setLongPressEnabled(true, kLongPressThresholdMs);
     cdc::ui::I18n::instance().init();
     (void)cdc::core::EventBus::instance().init();
     (void)PluginManager::instance().init();  // plugin base depth = lockscreen root
+    cdc::ui::AlarmService::instance().init(&HostRtc::instance(), nullptr);
+    // The user starts a plugin on an unlocked badge; the unlock event is
+    // delivered before the plugin can subscribe.
+    cdc::core::ModuleRegistry::instance().dispatchUnlock();
+    cdc::core::EventBus::instance().process();
 
     return instantiatePlugin();
 }
@@ -291,16 +310,20 @@ void EmulatorCore::unloadPluginInstance()
     // the same).
     cdc::plugin_manager::clearLockscreenRegistrationFor(plugin_.get());
     // Same hooks and order as the firmware's teardownPlugin (minus the ble
-    // and gpio sources the emulator does not compile). http/socket matter
+    // and pixel-strip sources the emulator does not compile). http/socket matter
     // since simulateDeepSleep(): without them adopted sockets and open HTTP
     // requests leak their fds and slot-pool entries across reload cycles.
     plg_msg_on_unload(plugin_.get());
     plg_ext_feature_on_unload(plugin_.get());
     plg_surface_on_unload(plugin_.get());
     plg_net_on_unload(plugin_.get());
+    plg_gpio_on_unload(plugin_.get());
     plg_http_on_unload(plugin_.get());
     plg_socket_on_unload(plugin_.get());
+    plg_event_on_unload(plugin_.get());
+    plg_wifi_on_unload(plugin_.get());
     plg_set_active_plugin(nullptr);
+    (void)cdc::plugin_manager::PluginManager::instance().stopActivePlugin();
     cdc::plugin_manager::emulatorSetActivePlugin(nullptr);
     plugin_.reset();
     residency_ = Residency::Unloaded;
@@ -331,10 +354,16 @@ bool EmulatorCore::validateExports()
         LOG_E(TAG, "plugin_required_api_* call failed");
         return false;
     }
-    if (major != HOST_API_LEVEL_MAJOR || minor > HOST_API_LEVEL_MINOR) {
+    using cdc::plugin_manager::hostApiLevelOlder;
+    using cdc::plugin_manager::hostApiLevelSupported;
+    if (!hostApiLevelSupported(major, minor)) {
         LOG_E(TAG, "plugin requires host API %d.%d, emulator provides %s",
               (int)major, (int)minor, HOST_API_LEVEL_STR);
         return false;
+    }
+    if (hostApiLevelOlder(major, minor)) {
+        LOG_W(TAG, "plugin targets the older host API %d.%d; the emulator provides %s",
+              (int)major, (int)minor, HOST_API_LEVEL_STR);
     }
     LOG_I(TAG, "plugin %s loaded (requires API %d.%d, emulator level %s)",
           plugin_id_.c_str(), (int)major, (int)minor, HOST_API_LEVEL_STR);
@@ -365,6 +394,7 @@ bool EmulatorCore::start()
     if (!runPrerequisites()) {
         return false;
     }
+    (void)cdc::plugin_manager::PluginManager::instance().startPlugin(plugin_id_);
     if (!plugin_->callI("plugin_on_enter", {}, &rc) || rc != 0) {
         LOG_E(TAG, "plugin_on_enter failed (rc=%d, trap=%s)", (int)rc,
               plugin_->lastTrapMessage());
@@ -383,10 +413,12 @@ bool EmulatorCore::runPrerequisites()
     // --fail-prereq: force a declared prerequisite to fail so its error path
     // is testable off-device (the host environment otherwise satisfies every
     // prerequisite). Honors the manifest's on_fail policy like the firmware:
-    // "abort" (default) refuses the start, anything else continues with a
-    // warning.
+    // "warn" continues, "callback" asks plugin_on_prerequisite_failed (index,
+    // HOST_ERR_NOT_FOUND) and continues only on 0, anything else refuses.
     if (!options_.fail_prereq.empty()) {
-        for (const auto& spec : manifest_->manifest.prerequisites) {
+        const auto& prereqs = manifest_->manifest.prerequisites;
+        for (size_t i = 0; i < prereqs.size(); ++i) {
+            const auto& spec = prereqs[i];
             if (spec.name != options_.fail_prereq) {
                 continue;
             }
@@ -394,12 +426,19 @@ bool EmulatorCore::runPrerequisites()
             LOG_W(TAG, "prerequisite '%s' failed (forced by --fail-prereq, "
                        "on_fail=%s)",
                   spec.name.c_str(), onFail.c_str());
-            if (onFail == "abort") {
+            bool proceed = onFail == "warn";
+            if (onFail == "callback") {
+                int32_t cbRc = 0;
+                proceed = plugin_->callI("plugin_on_prerequisite_failed",
+                                         {static_cast<int32_t>(i), HOST_ERR_NOT_FOUND},
+                                         &cbRc) &&
+                          cbRc == 0;
+            }
+            if (!proceed) {
                 LOG_E(TAG, "prerequisite '%s' aborted start of %s",
                       spec.name.c_str(), plugin_id_.c_str());
-                return false;
             }
-            return true;  // soft failure: continue like the firmware does
+            return proceed;
         }
         LOG_W(TAG, "--fail-prereq '%s' is not declared by %s - ignored",
               options_.fail_prereq.c_str(), plugin_id_.c_str());
@@ -412,10 +451,6 @@ bool EmulatorCore::runPrerequisites()
         LOG_E(TAG, "prerequisite '%s' aborted start of %s", failedName.c_str(),
               plugin_id_.c_str());
         return false;
-    }
-    if (result == PrereqResult::SoftFailed) {
-        LOG_W(TAG, "prerequisite '%s' soft-failed for %s, continuing",
-              failedName.c_str(), plugin_id_.c_str());
     }
     return true;
 }
@@ -433,22 +468,21 @@ void EmulatorCore::renderIfNeeded(bool force)
 void EmulatorCore::injectKey(char key, bool longPress)
 {
     auto& stack = cdc::ui::ViewStack::instance();
-    if (longPress) {
-        // Same route the firmware's long-press keypad callback takes; the
-        // ViewStack also publishes KEY_LONG_PRESS on the EventBus.
-        stack.dispatchLongPress(key);
-    } else {
-        auto& keypad = HostKeypad::instance();
-        keypad.injectKey(key, false);
-        // Same path AppUi::ui_process takes: drain the key buffer into the
-        // view stack (which publishes KEY_PRESSED on the EventBus); the
-        // plugin sees the key via its views' callbacks or a subscription.
-        for (;;) {
-            const auto next = keypad.getNextKey();
-            if (next == cdc::hal::Key::KEY_NONE) {
-                break;
-            }
-            stack.dispatchKey(static_cast<char>(next));
+    auto& keypad = HostKeypad::instance();
+    // Injected presses are released at once, so keys a prompt ignores until
+    // release are already up when the next press arrives.
+    (void)stack.drainIgnoredKeys(keypad);
+    keypad.injectKey(key, longPress);
+    // Same path AppUi::ui_process takes: short and long presses in buffer
+    // order into the view stack, which publishes KEY_PRESSED/KEY_LONG_PRESS
+    // on the EventBus; a long N cancels the top modal, owner or view.
+    for (auto event = keypad.getNextEvent(); event.key != cdc::hal::Key::KEY_NONE;
+         event = keypad.getNextEvent()) {
+        const char next = static_cast<char>(event.key);
+        if (event.longPress) {
+            (void)stack.dispatchLongPress(next);
+        } else {
+            stack.dispatchKey(next);
         }
     }
     cdc::core::EventBus::instance().process();
@@ -486,13 +520,15 @@ void EmulatorCore::processPendingLock()
     stack.popToDepth(1);
 
     if (plugin_) {
-        if (manifest_->manifest.capabilities.background) {
-            // Background resident: leave the view (on_exit) but keep the
-            // instance loaded and ticking, like the badge's background slot.
+        if (manifest_->manifest.capabilities.background && plugin_->residentRequested()) {
+            // Background resident (capability plus set_resident(true)): leave
+            // the view (on_exit) but keep the instance loaded and ticking,
+            // like the badge's background slot.
             if (entered_) {
                 (void)plugin_->callI("plugin_on_exit");
                 entered_ = false;
             }
+            (void)cdc::plugin_manager::PluginManager::instance().stopActivePlugin();
             residency_ = Residency::Background;
         } else {
             // Foreground-only plugins go through the full unload cycle so
@@ -501,7 +537,7 @@ void EmulatorCore::processPendingLock()
         }
     }
 
-    cdc::core::EventBus::instance().publish(cdc::core::EventType::SYSTEM_LOCK, 0);
+    cdc::core::ModuleRegistry::instance().dispatchLock();
     cdc::core::EventBus::instance().process();
     if (lockscreen_) {
         lockscreen_->markDirty();
@@ -517,7 +553,7 @@ void EmulatorCore::unlock()
     locked_ = false;
     LOG_I(TAG, "unlocking - back into the plugin");
 
-    cdc::core::EventBus::instance().publish(cdc::core::EventType::SYSTEM_UNLOCK, 0);
+    cdc::core::ModuleRegistry::instance().dispatchUnlock();
     cdc::core::EventBus::instance().process();
 
     int32_t rc = 0;
@@ -529,6 +565,7 @@ void EmulatorCore::unlock()
         return;
     }
     residency_ = Residency::Foreground;
+    (void)cdc::plugin_manager::PluginManager::instance().startPlugin(plugin_id_);
     if (plugin_ && (!plugin_->callI("plugin_on_enter", {}, &rc) || rc != 0)) {
         LOG_E(TAG, "plugin_on_enter after unlock failed (rc=%d)", (int)rc);
     }
@@ -561,18 +598,19 @@ bool EmulatorCore::injectEvent(const std::string& spec)
         {"ble_connected", EventType::BLE_CONNECTED},
         {"ble_disconnected", EventType::BLE_DISCONNECTED},
         {"display_refresh", EventType::DISPLAY_REFRESH},  // value: 1 begin, 0 end
+        {"module_event", EventType::MODULE_EVENT},  // value: sub-type bits 0-7, data bits 8-31
     };
 
     std::string name = spec;
-    uint8_t     value = 0;
+    uint32_t    value = 0;
     const size_t colon = spec.find(':');
     if (colon != std::string::npos) {
         name = spec.substr(0, colon);
-        value = static_cast<uint8_t>(atoi(spec.c_str() + colon + 1));
+        value = static_cast<uint32_t>(strtoul(spec.c_str() + colon + 1, nullptr, 0));
     }
     for (const auto& entry : kEvents) {
         if (name == entry.name) {
-            LOG_I(TAG, "injecting event %s (value=%u)", entry.name, value);
+            LOG_I(TAG, "injecting event %s (value=%u)", entry.name, (unsigned)value);
             cdc::core::EventBus::instance().publish(entry.type, value);
             cdc::core::EventBus::instance().process();
             renderIfNeeded();
@@ -585,12 +623,32 @@ bool EmulatorCore::injectEvent(const std::string& spec)
 
 void EmulatorCore::sendCmd(const std::string& payload)
 {
-    if (!cdc::plugin_manager::PluginManager::instance().dispatchCmd(
-            plugin_id_, payload.c_str(), payload.size())) {
-        LOG_W(TAG, "plugin_on_cmd not handled (export missing?)");
-    }
+    using namespace cdc::plugin_manager;
+    // Same output as the badge's `PLUGIN CMD`: one framed line per reply
+    // line, then the status line.
+    std::vector<char> buffer(CMD_REPLY_MAX);
+    CmdReply reply(buffer.data(), buffer.size());
+    const CmdResult result = PluginManager::instance().dispatchCmd(
+        plugin_id_, payload.c_str(), payload.size(), reply);
+    FILE* out = options_.console_out;
+    reply.forEachLine([out](const char* line, size_t len) {
+        std::fprintf(out, "%s%.*s\n", CMD_REPLY_LINE_PREFIX, static_cast<int>(len), line);
+    });
+    char status[kCmdStatusLineMax];
+    formatCmdStatus(result, reply.truncated(), status, sizeof(status));
+    std::fprintf(out, "%s\n", status);
+    std::fflush(out);
     processPendingLock();
     renderIfNeeded();
+}
+
+void EmulatorCore::tickOnce(uint64_t uptimeMs)
+{
+    auto& manager = cdc::plugin_manager::PluginManager::instance();
+    manager.dispatchTick(uptimeMs);
+    manager.processMainTask();
+    cdc::ui::AlarmService::instance().poll(static_cast<uint32_t>(uptimeMs));
+    cdc::ui::ViewStack::instance().dispatchTick(static_cast<uint32_t>(uptimeMs));
 }
 
 void EmulatorCore::advance(int64_t ms)
@@ -608,19 +666,10 @@ void EmulatorCore::advance(int64_t ms)
         const int64_t now = clock.nowMs();
         if (now >= next_tick_ms_) {
             next_tick_ms_ += kTickIntervalMs;
-            const uint64_t uptime = static_cast<uint64_t>(now);
-            const int32_t  hi = static_cast<int32_t>(uptime >> 32);
-            const int32_t  lo = static_cast<int32_t>(uptime & 0xFFFFFFFFu);
             // Foreground AND background residents keep ticking; only an
             // unloaded (locked, non-background) plugin gets no ticks.
-            if (plugin_) {
-                (void)plugin_->callI("plugin_on_tick", {lo, hi});
-            }
-            plg_msg_pump();
-            plg_ext_feature_pump();
-            plg_net_pump();
+            tickOnce(static_cast<uint64_t>(now));
             auto& stack = cdc::ui::ViewStack::instance();
-            stack.dispatchTick(static_cast<uint32_t>(now));
             // Same as AppUi::ui_process: fire the registered inactivity
             // action once the plugin-configured timeout elapses.
             if (stack.depth() > 0) {
@@ -628,6 +677,11 @@ void EmulatorCore::advance(int64_t ms)
             }
             cdc::core::EventBus::instance().process();
             processPendingLock();
+            // A frame sequence steps only after its current frame was drawn,
+            // so every tick renders while one plays.
+            if (cdc::ui::FrameSequencer::anyRunning()) {
+                renderIfNeeded();
+            }
         }
     }
     processPendingLock();
@@ -716,16 +770,7 @@ int EmulatorCore::serveWallclock(int64_t seconds)
         }
 
         vclock.advanceMs(kTickIntervalMs);
-        const uint64_t uptime = static_cast<uint64_t>(vclock.nowMs());
-        if (plugin_) {
-            (void)plugin_->callI("plugin_on_tick",
-                                 {static_cast<int32_t>(uptime & 0xFFFFFFFFu),
-                                  static_cast<int32_t>(uptime >> 32)});
-        }
-        plg_msg_pump();
-        plg_ext_feature_pump();
-        plg_net_pump();
-        cdc::ui::ViewStack::instance().dispatchTick(static_cast<uint32_t>(uptime));
+        tickOnce(static_cast<uint64_t>(vclock.nowMs()));
         cdc::core::EventBus::instance().process();
         processPendingLock();
         std::this_thread::sleep_for(std::chrono::milliseconds(kTickIntervalMs));
@@ -739,13 +784,7 @@ void EmulatorCore::simulateLightSleep()
     // blocking listener simply keeps accepting in the pump afterward; this
     // marks the boundary and lets the plugin observe a wake tick.
     std::printf("[emu] --- light sleep --- (listener should survive)\n");
-    if (plugin_) {
-        const uint64_t up = static_cast<uint64_t>(VirtualClock::instance().nowMs());
-        (void)plugin_->callI("plugin_on_tick",
-                             {static_cast<int32_t>(up & 0xFFFFFFFFu),
-                              static_cast<int32_t>(up >> 32)});
-    }
-    plg_net_pump();
+    tickOnce(static_cast<uint64_t>(VirtualClock::instance().nowMs()));
 }
 
 void EmulatorCore::simulateDeepSleep()

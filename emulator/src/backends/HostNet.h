@@ -45,12 +45,20 @@ public:
     {
         return cdc::hal::WifiState::GOT_IP;
     }
-    bool connect(const char* ssid, const char* password, uint32_t timeoutMs) override
+    bool connect(const cdc::hal::WifiStaConfig& config, uint32_t timeoutMs) override
     {
-        (void)ssid;
-        (void)password;
+        (void)config;
         (void)timeoutMs;
         return true;
+    }
+    bool waitForConnection(uint32_t timeoutMs) override
+    {
+        (void)timeoutMs;
+        return true;
+    }
+    cdc::hal::WifiFailure getLastFailure() const override
+    {
+        return cdc::hal::WifiFailure::NONE;
     }
     void disconnect() override {}
     bool isConnected() const override { return true; }
@@ -62,13 +70,7 @@ public:
     bool isScanComplete() const override { return true; }
     uint8_t getScanResults(cdc::hal::WifiScanResult* results,
                            uint8_t maxResults) override;
-    bool startAp(const char* ssid, const char* password, uint8_t channel) override
-    {
-        (void)ssid;
-        (void)password;
-        (void)channel;
-        return false;
-    }
+    const cdc::hal::WifiApConfig* getApConfig() const override { return nullptr; }
     uint8_t getConnectedStations() const override { return 0; }
 
 private:

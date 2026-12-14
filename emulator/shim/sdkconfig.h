@@ -14,3 +14,8 @@
 #define CONFIG_EINK_DC       45
 #define CONFIG_EINK_RST      46
 #define CONFIG_EINK_BUSY     42
+
+/* lwIP descriptor tables (sdkconfig.cdc_badge_usb); they size the plugin
+ * network budget (NetBudget.h). */
+#define CONFIG_LWIP_MAX_SOCKETS    10
+#define CONFIG_LWIP_MAX_ACTIVE_TCP 8

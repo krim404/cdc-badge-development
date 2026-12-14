@@ -94,6 +94,12 @@ std::string PluginStorage::disabledPath(const std::string& id)
     return (fs::path(g_base) / "plugins" / (id + ".disabled")).string();
 }
 
+std::string PluginStorage::dataDir(const std::string& id)
+{
+    // '/' separator: host_api_fs derives the parent folder with rfind('/').
+    return g_base + "/data/" + id;
+}
+
 bool PluginStorage::isDisabled(const std::string& id)
 {
     std::error_code ec;
@@ -147,7 +153,6 @@ bool PluginStorage::blockWrite(uint32_t, uint32_t, const void*, uint32_t)
 }
 void PluginStorage::setHostActive(bool) {}
 bool PluginStorage::hostActive() { return false; }
-void PluginStorage::remountIfPending() {}
 void PluginStorage::protectSystemDir() {}
 
 }  // namespace cdc::plugin_manager

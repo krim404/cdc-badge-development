@@ -67,6 +67,12 @@ if(Python3_FOUND)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_paste.py
                 $<TARGET_FILE:cdc-badge-emulator>)
     set_tests_properties(paste_encoding PROPERTIES SKIP_RETURN_CODE 77)
+
+    # Alarms ring with the firmware alarm view and stop on Y; PLUGIN CMD
+    # replies print as framed "| " lines plus the status line.
+    add_test(NAME alarm_cmd
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_alarm_cmd.py
+                $<TARGET_FILE:cdc-badge-emulator>)
 endif()
 
 # host_net_* listener end-to-end: the webserver plugin serves index.html over

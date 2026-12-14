@@ -150,7 +150,7 @@ For free text use a T9 input view and pull the result (full: `examples/mini_mess
 ```rust
 ui::push_t9_input("Compose", None, 64, ACT_COMPOSE);     // title, initial, max, action
 // later, when ACT_COMPOSE fires:
-if let Some(text) = ui::consume_input_text(64) { /* ... */ }
+if let Ok(Some(text)) = ui::consume_input_text(64) { /* ... */ }
 ```
 
 ## Save / load settings (NVS)
@@ -159,9 +159,9 @@ Per-plugin, namespaced; declare a `nvs_namespace` (`plg_*`) in `meta.json`.
 
 ```rust
 nvs::set_u32("count", 42)?;
-let count = nvs::get_u32("count").unwrap_or(0);
+let count = nvs::get_u32("count")?.unwrap_or(0);
 nvs::set_str("name", "Ada")?;
-let name = nvs::get_str("name", 32);          // Option<String>
+let name = nvs::get_str("name", 32)?;         // Option<String>
 ```
 
 ## Badge-to-badge (send a short text)
@@ -183,7 +183,7 @@ msg::send_text_interactive_with(&text, msg::FLAG_PERSIST).ok();
 // Receiving: when ACT_RECEIVED fires, pull the payload.
 pub extern "C" fn plugin_on_action(action_id: u32, _idx: u32, _ud: u32) -> i32 {
     if action_id == ACT_RECEIVED {
-        if let Some((_mime, text)) = msg::consume_text(msg::PAYLOAD_MAX) {
+        if let Ok((_mime, text)) = msg::consume_text(msg::PAYLOAD_MAX) {
             ui::push_info("Received", &text);
         }
     }
@@ -220,7 +220,7 @@ ui::SliderBuilder::new("Brightness")
 
 // in plugin_on_action(ACT_BRIGHT, _idx, user_data):
 if user_data == 1 {                       // 1 = confirmed, 0 = cancelled
-    if let Some(v) = ui::consume_input_int() { let _ = nvs::set_u32("bright", v as u32); }
+    if let Ok(Some(v)) = ui::consume_input_int() { let _ = nvs::set_u32("bright", v as u32); }
 }
 ```
 

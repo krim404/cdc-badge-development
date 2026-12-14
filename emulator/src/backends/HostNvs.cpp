@@ -461,6 +461,33 @@ esp_err_t nvs_erase_key(nvs_handle_t handle, const char* key)
     return ESP_OK;
 }
 
+esp_err_t nvs_get_used_entry_count(nvs_handle_t handle, size_t* used_entries)
+{
+    // 32-byte NVS entries as ESP-IDF lays them out: a scalar takes one, a
+    // string one header plus its data, a blob an index, a chunk header and
+    // its data (one chunk per blob here).
+    constexpr size_t kEntryBytes = 32;
+    std::lock_guard<std::mutex> lock(g_mutex);
+    Namespace* store = storeFor(handle, false, nullptr);
+    if (!store || !used_entries) {
+        return ESP_ERR_NVS_INVALID_HANDLE;
+    }
+    size_t used = 0;
+    for (const auto& item : store->entries) {
+        const Entry& entry = item.second;
+        const size_t dataEntries = (entry.data.size() + kEntryBytes - 1) / kEntryBytes;
+        if (entry.type == EntryType::STR) {
+            used += 1 + dataEntries;
+        } else if (entry.type == EntryType::BLOB) {
+            used += 2 + dataEntries;
+        } else {
+            used += 1;
+        }
+    }
+    *used_entries = used;
+    return ESP_OK;
+}
+
 esp_err_t nvs_erase_all(nvs_handle_t handle)
 {
     std::lock_guard<std::mutex> lock(g_mutex);

@@ -19,15 +19,15 @@ a `nvs_namespace` MUST be declared in `meta.json`: `plg_`/`plugin_` prefix,
 `[a-z0-9_]`, ≤15 chars. No cross-plugin or firmware access.
 
 ```rust
-nvs::get_blob(key: &str, max_len: usize) -> Option<Vec<u8>>;
+nvs::get_blob(key: &str, max_len: usize) -> Result<Option<Vec<u8>>>;
 nvs::set_blob(key: &str, value: &[u8]) -> Result<()>;
-nvs::get_str(key: &str, max_len: usize) -> Option<String>;
+nvs::get_str(key: &str, max_len: usize) -> Result<Option<String>>;
 nvs::set_str(key: &str, value: &str) -> Result<()>;
-nvs::get_u32(key: &str) -> Option<u32>;
+nvs::get_u32(key: &str) -> Result<Option<u32>>;
 nvs::set_u32(key: &str, value: u32) -> Result<()>;
 nvs::erase(key: &str) -> Result<()>;       // Ok also when already absent
 nvs::erase_all() -> Result<()>;            // wipes only this plugin's namespace
-nvs::list_keys(max_bytes: usize) -> Option<Vec<String>>;
+nvs::list_keys(max_bytes: usize) -> Result<Vec<String>>;
 ```
 
 Reads return `Option` (`None` = missing / unreadable / non-UTF-8); writes and
@@ -35,7 +35,7 @@ erases return `Result`.
 
 ```rust
 // examples/gpio_mqtt + examples/news_feed (nvs.rs)
-let url = nvs::get_str("url", 256).unwrap_or_default();
+let url = nvs::get_str("url", 256)?.unwrap_or_default();
 let _ = nvs::set_str("url", value.trim());
 let _ = nvs::set_u32("angle_rad", 1);
 ```
@@ -51,11 +51,11 @@ leading dot).
 ```rust
 fs::write(name: &str, data: &[u8]) -> Result<()>;        // create / overwrite
 fs::write_str(name: &str, text: &str) -> Result<()>;
-fs::read(name: &str, max_len: usize) -> Option<Vec<u8>>;
-fs::read_str(name: &str, max_len: usize) -> Option<String>;
+fs::read(name: &str, max_len: usize) -> Result<Option<Vec<u8>>>;
+fs::read_str(name: &str, max_len: usize) -> Result<Option<String>>;
 fs::remove(name: &str) -> Result<()>;                    // Err if missing
-fs::size(name: &str) -> Option<usize>;                   // None if absent
-fs::list(max_bytes: usize) -> Option<Vec<String>>;
+fs::size(name: &str) -> Result<Option<usize>>;                   // Ok(None) if absent
+fs::list(max_bytes: usize) -> Result<Vec<String>>;
 fs::view(name: &str) -> Result<()>;                      // open in on-screen text viewer
 ```
 
@@ -84,7 +84,7 @@ pub const RMEM_NAME_MAX: usize = 15;
 rmem::read(name: &str, max_len: usize) -> Result<Vec<u8>>;  // Err if unknown/empty/denied
 rmem::write(name: &str, data: &[u8]) -> Result<()>;         // first write allocates a slot
 rmem::erase(name: &str) -> Result<()>;
-rmem::is_used(name: &str) -> bool;                          // false on a bad name
+rmem::is_used(name: &str) -> Result<bool>;                          // Err(InvalidArg) on a bad name
 rmem::slot_size() -> u16;                                   // header + payload bytes
 ```
 
@@ -94,7 +94,7 @@ allocate from the plugin pool fails with `HOST_ERR_RMEM_FULL` (`Error::RmemFull`
 ```rust
 // illustrative (SDK rmem.rs)
 rmem::write("token", &secret)?;
-if rmem::is_used("token") {
+if rmem::is_used("token")? {
     let secret = rmem::read("token", rmem::slot_size() as usize)?;
 }
 ```

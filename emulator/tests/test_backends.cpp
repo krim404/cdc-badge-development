@@ -175,10 +175,11 @@ void testRmemHeaderRoundTrip(const std::string& dir)
     CHECK(header.flags == 0x02);
     CHECK(strcmp(header.name, "test_rec") == 0);
     CHECK(header.payloadLen == sizeof(payload));
+    CHECK(header.slot == 100);
     CHECK(outLen == sizeof(payload) && memcmp(out, payload, sizeof(payload)) == 0);
 
-    // The header layout must stay firmware-compatible: 24 packed bytes.
-    static_assert(sizeof(RMemHeader) == 22,
+    // The header layout must stay firmware-compatible: 27 packed bytes.
+    static_assert(sizeof(RMemHeader) == 27,
                   "RMemHeader layout changed - check firmware compatibility");
 
     // Oversized writes are rejected (slot size cap).

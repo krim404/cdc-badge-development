@@ -68,7 +68,7 @@ secure_element::import(name: &str, priv_key: &[u8], curve: Curve) -> Result<()>;
         // currently rejected by the firmware (keys are generated on-chip)
 secure_element::pubkey(name: &str, curve: Curve) -> Result<Vec<u8>>;  // 64 (P256) / 32 (Ed25519)
 secure_element::delete(name: &str) -> Result<()>;   // erases the key, frees the slot
-secure_element::exists(name: &str) -> bool;         // holds key material?
+secure_element::exists(name: &str) -> Result<bool>;         // holds key material?
 
 secure_element::ecdsa_sign(name: &str, msg: &[u8]) -> Result<[u8; 64]>;  // P-256
 secure_element::eddsa_sign(name: &str, msg: &[u8]) -> Result<[u8; 64]>;  // Ed25519

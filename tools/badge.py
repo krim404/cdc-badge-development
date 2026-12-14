@@ -72,12 +72,14 @@ def _is_real_cargo(path: str) -> bool:
     return out.returncode == 0 and out.stdout.strip().lower().startswith("cargo")
 
 
-def cargo() -> str:
+def cargo(cwd: Path | None = None) -> str:
+    """Real cargo binary of the toolchain rustup selects in `cwd` (a
+    rust-toolchain.toml there or in a parent pins it)."""
     exe = "cargo.exe" if sys.platform == "win32" else "cargo"
     # Ask rustup first: it returns the real toolchain binary, never a proxy shim.
     if shutil.which("rustup"):
         try:
-            out = subprocess.run(["rustup", "which", "cargo"],
+            out = subprocess.run(["rustup", "which", "cargo"], cwd=cwd,
                                  capture_output=True, text=True, check=True)
             p = out.stdout.strip()
             if p and Path(p).exists() and _is_real_cargo(p):
@@ -91,12 +93,12 @@ def cargo() -> str:
     return find("cargo", Path.home() / ".cargo" / "bin" / exe)
 
 
-def rust_env() -> dict:
+def rust_env(cwd: Path | None = None) -> dict:
     """Environment for invoking cargo: put the toolchain's own bin dir on PATH so
     cargo can find its sibling rustc even when the ~/.cargo/bin shims are not set
     up (e.g. a Homebrew rustup). Works on every OS, no hardcoded paths."""
     env = os.environ.copy()
-    cargo_dir = Path(cargo()).parent
+    cargo_dir = Path(cargo(cwd)).parent
     env["PATH"] = str(cargo_dir) + os.pathsep + env.get("PATH", "")
     if sys.platform == "darwin":
         # Same lookup the rustup proxy sets up: rust-lld and rust-objcopy load
@@ -174,10 +176,13 @@ def build_wasm(plugin_dir: Path, name: str) -> Path:
     cargo_toml = plugin_dir / "Cargo.toml"
     if not cargo_toml.exists():
         fail(f"no Cargo.toml in {plugin_dir}")
-    run = [cargo(), "build", "--release", "--target", WASM_TARGET,
+    run = [cargo(plugin_dir), "build", "--release", "--target", WASM_TARGET,
            "--manifest-path", str(cargo_toml)]
     print("   $", " ".join(run))
-    subprocess.run(run, check=True, env=rust_env())
+    # Run inside the plugin directory: cargo reads the .cargo/config.toml there
+    # or in a parent (the shadow stack size that keeps the initial linear
+    # memory within the manifest's linear_memory_kb).
+    subprocess.run(run, check=True, env=rust_env(plugin_dir), cwd=plugin_dir)
     # A standalone plugin (no cargo workspace) puts its build output under its
     # own directory, next to its Cargo.toml - not the repo root. Vendored
     # examples share one workspace target dir at the vendor repo root.

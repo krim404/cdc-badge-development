@@ -30,11 +30,13 @@ time_t HostRtc::getTimestamp() const
     return base_ + static_cast<time_t>(elapsed_us / 1000000);
 }
 
-void HostRtc::setTimestamp(time_t timestamp)
+bool HostRtc::setTimestamp(time_t timestamp)
 {
     base_ = timestamp;
     base_uptime_us_ = VirtualClock::instance().nowUs();
     time_set_ = true;
+    last_set_ = timestamp;
+    return true;
 }
 
 void HostRtc::getTime(struct tm* timeinfo) const
@@ -65,7 +67,7 @@ void HostRtc::getDateStr(char* buf, size_t bufLen) const
              t.tm_mday);
 }
 
-void HostRtc::setTime(int hour, int minute, int second)
+bool HostRtc::setTime(int hour, int minute, int second)
 {
     struct tm t = {};
     getTime(&t);
@@ -73,13 +75,13 @@ void HostRtc::setTime(int hour, int minute, int second)
     t.tm_min = minute;
     t.tm_sec = second;
 #ifdef _WIN32
-    setTimestamp(_mkgmtime(&t) - tz_offset_ * 3600);
+    return setTimestamp(_mkgmtime(&t) - tz_offset_ * 3600);
 #else
-    setTimestamp(timegm(&t) - tz_offset_ * 3600);
+    return setTimestamp(timegm(&t) - tz_offset_ * 3600);
 #endif
 }
 
-void HostRtc::setDate(int year, int month, int day)
+bool HostRtc::setDate(int year, int month, int day)
 {
     struct tm t = {};
     getTime(&t);
@@ -87,9 +89,9 @@ void HostRtc::setDate(int year, int month, int day)
     t.tm_mon = month - 1;
     t.tm_mday = day;
 #ifdef _WIN32
-    setTimestamp(_mkgmtime(&t) - tz_offset_ * 3600);
+    return setTimestamp(_mkgmtime(&t) - tz_offset_ * 3600);
 #else
-    setTimestamp(timegm(&t) - tz_offset_ * 3600);
+    return setTimestamp(timegm(&t) - tz_offset_ * 3600);
 #endif
 }
 

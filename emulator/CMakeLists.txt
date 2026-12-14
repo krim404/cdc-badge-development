@@ -182,6 +182,7 @@ set(VENDOR_SOURCES
     ${VENDOR}/cdc_core/src/EventBus.cpp
     ${VENDOR}/cdc_core/src/Cp437.cpp
     ${VENDOR}/cdc_core/src/TropicSlotMap.cpp
+    ${VENDOR}/cdc_hal/src/GfxClip.cpp
     # UI framework + views (the plugin-visible UI surface)
     ${VENDOR}/cdc_ui/src/ViewStack.cpp
     ${VENDOR}/cdc_ui/src/I18n.cpp
@@ -192,6 +193,8 @@ set(VENDOR_SOURCES
     ${VENDOR}/cdc_views/src/ContextMenuView.cpp
     ${VENDOR}/cdc_views/src/DateInputView.cpp
     ${VENDOR}/cdc_views/src/Fonts.cpp
+    ${VENDOR}/cdc_views/src/FrameSequencer.cpp
+    ${VENDOR}/cdc_views/src/FrameStore.cpp
     ${VENDOR}/cdc_views/src/HtmlViewerHook.cpp
     ${VENDOR}/cdc_views/src/ImageView.cpp
     ${VENDOR}/cdc_views/src/InfoView.cpp
@@ -244,6 +247,7 @@ set(VENDOR_SOURCES
     ${PLUGIN_MANAGER}/src/Plugin.cpp
     ${PLUGIN_MANAGER}/src/PluginManifest.cpp
     ${PLUGIN_MANAGER}/src/CapabilityChecker.cpp
+    ${PLUGIN_MANAGER}/src/CmdReply.cpp
     ${PLUGIN_MANAGER}/src/Prerequisites.cpp
     ${PLUGIN_MANAGER}/src/PluginUiState.cpp
     ${PLUGIN_MANAGER}/src/WamrImports.cpp
@@ -256,6 +260,7 @@ set(VENDOR_SOURCES
     ${PLUGIN_MANAGER}/src/host_api_display.cpp
     ${PLUGIN_MANAGER}/src/host_api_event.cpp
     ${PLUGIN_MANAGER}/src/host_api_fs.cpp
+    ${PLUGIN_MANAGER}/src/host_api_gpio.cpp
     ${PLUGIN_MANAGER}/src/host_api_http.cpp
     ${PLUGIN_MANAGER}/src/host_api_i18n.cpp
     ${PLUGIN_MANAGER}/src/host_api_keypad.cpp
@@ -280,7 +285,24 @@ set(VENDOR_SOURCES
     ${PLUGIN_MANAGER}/src/host_api_surface.cpp
     ${PLUGIN_MANAGER}/src/host_api_vcard.cpp
     ${PLUGIN_MANAGER}/src/host_api_ext_feature.cpp
+    # Host API 0.9 alarms over the firmware alarm service; a due alarm rings
+    # with the firmware alarm view on the emulator screen
+    ${PLUGIN_MANAGER}/src/host_api_alarm.cpp
+    ${VENDOR}/cdc_os_ui/src/AlarmSchedule.cpp
+    ${VENDOR}/cdc_os_ui/src/AlarmService.cpp
+    ${VENDOR}/cdc_os_ui/src/views/AlarmView.cpp
 )
+
+# German language file compiled in as I18n.cpp expects it (the firmware's
+# EMBED_TXTFILES symbol, NUL-terminated).
+set(LANG_DE_JSON ${VENDOR}/../assets/i18n/lang_de.json)
+set(LANG_DE_CPP ${CMAKE_CURRENT_BINARY_DIR}/lang_de_json.cpp)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${LANG_DE_JSON})
+file(READ ${LANG_DE_JSON} LANG_DE_HEX HEX)
+string(REGEX REPLACE "(..)" "0x\\1," LANG_DE_HEX "${LANG_DE_HEX}")
+file(WRITE ${LANG_DE_CPP}
+    "extern \"C\" const unsigned char kLangDeJsonBytes[] asm(\"_binary_lang_de_json_start\") = {${LANG_DE_HEX}0x00};\n")
+list(APPEND VENDOR_SOURCES ${LANG_DE_CPP})
 
 # --------------------------------------------------------------------------
 # Emulator sources
@@ -294,6 +316,7 @@ set(EMULATOR_SOURCES
     src/WamrImports64.cpp
     src/backends/HostCpuStats.cpp
     src/backends/HostDisplay.cpp
+    src/backends/HostGpio.cpp
     src/backends/HostHttpClient.cpp
     src/backends/HostKeypad.cpp
     src/backends/HostMessageTransfer.cpp
@@ -332,6 +355,7 @@ target_include_directories(emulator_core PUBLIC
     ${VENDOR}/cdc_log/include
     ${VENDOR}/cdc_msg/include
     ${VENDOR}/mod_vcard/include
+    ${VENDOR}/mod_sao/include
     ${VENDOR}/cdc_os_ui/include
     ${VENDOR}/cdc_ui/include
     ${VENDOR}/cdc_views/include

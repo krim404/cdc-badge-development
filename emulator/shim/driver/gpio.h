@@ -1,7 +1,7 @@
 /**
- * \file driver/gpio.h (host shim) - no-op GPIO. The emulator has no pins; the
- * gpio host-API family is stubbed at the host_api level, this shim only lets
- * reused sources (CalEPD transport paths) compile.
+ * \file driver/gpio.h (host shim) - the ESP-IDF GPIO calls the reused sources
+ * make (firmware host_api_gpio.cpp, CalEPD's busy poll) over a virtual pin
+ * bank.
  */
 #pragma once
 
@@ -53,39 +53,14 @@ typedef struct {
     gpio_int_type_t intr_type;
 } gpio_config_t;
 
-static inline esp_err_t gpio_config(const gpio_config_t* cfg)
-{
-    (void)cfg;
-    return ESP_OK;
-}
-static inline esp_err_t gpio_set_direction(gpio_num_t pin, gpio_mode_t mode)
-{
-    (void)pin;
-    (void)mode;
-    return ESP_OK;
-}
-static inline esp_err_t gpio_set_level(gpio_num_t pin, uint32_t level)
-{
-    (void)pin;
-    (void)level;
-    return ESP_OK;
-}
-static inline int gpio_get_level(gpio_num_t pin)
-{
-    (void)pin;
-    return 0;
-}
-static inline esp_err_t gpio_set_pull_mode(gpio_num_t pin, gpio_pull_mode_t pull)
-{
-    (void)pin;
-    (void)pull;
-    return ESP_OK;
-}
-static inline esp_err_t gpio_reset_pin(gpio_num_t pin)
-{
-    (void)pin;
-    return ESP_OK;
-}
+/* Virtual pin bank in emulator/src/backends/HostGpio.cpp: levels are kept
+ * per pin, an input reads its pull level, writes are logged. */
+esp_err_t gpio_config(const gpio_config_t* cfg);
+esp_err_t gpio_set_direction(gpio_num_t pin, gpio_mode_t mode);
+esp_err_t gpio_set_level(gpio_num_t pin, uint32_t level);
+int       gpio_get_level(gpio_num_t pin);
+esp_err_t gpio_set_pull_mode(gpio_num_t pin, gpio_pull_mode_t pull);
+esp_err_t gpio_reset_pin(gpio_num_t pin);
 
 #ifdef __cplusplus
 }

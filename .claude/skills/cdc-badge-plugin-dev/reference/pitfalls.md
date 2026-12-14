@@ -28,6 +28,9 @@ The mistakes that cost real time on this platform. Apply these proactively.
   even for something your manifest seems to cover. Use `?` and handle errors;
   fallible calls return `Result<T>`, pure lookups return `Option<T>`, infallible
   reads return the value directly.
+- **"Nothing to do" can be an `Err`.** `anim::cancel(0)` with no tween running
+  returns `Err(NotFound)`; a bare `?` there aborts the caller before it draws.
+  Accept `Ok(()) | Err(Error::NotFound)` where an absent target is fine.
 - **Strings crossing into host calls go through `CString`.** Don't store those in
   static state unless you `Box::leak`. Text is **UTF-8 across the whole host API** -
   send normal UTF-8; the firmware normalises to the display encoding. Never
@@ -46,10 +49,15 @@ The mistakes that cost real time on this platform. Apply these proactively.
   user-pin whitelist (verbatim from the firmware) are in `hardware.md`.
 - **`rmem` requires `nvs_namespace`**; names are 1-15 chars. `ecc` names are
   1-15 chars and map to a reserved plugin slot pool (you never name a physical slot).
-- **`nvs_namespace`** must start with `plg_` or `plugin_`, be `[a-z0-9_]`, ≤15 chars.
-  The prefix isolates you from system namespaces (WiFi creds, display, ...).
+- **`nvs_namespace`** must be `plg_<id>` cut to 15 chars or start with it, be
+  `[a-z0-9_]`, ≤15 chars (omitted: `plg_<id>` cut to 15 chars). The prefix
+  isolates you from system namespaces (WiFi creds, display, ...) and from other
+  plugins; two plugins with the same namespace both refuse to start.
 - **`host_api_level_min`** must be ≤ the firmware's level, or the badge refuses to
-  load the plugin. `linear_memory_kb` is `[16, 4096]`.
+  load the plugin. `linear_memory_kb` is `[16, 4096]` and caps the whole linear
+  memory: a module linked with Rust's default 1 MiB stack starts with 1088 KB
+  and does not load. Keep the template's `.cargo/config.toml`
+  (`-zstack-size=32768`).
 
 ## Display: E-Paper & canvas layout
 

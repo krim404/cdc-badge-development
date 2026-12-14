@@ -46,7 +46,33 @@ Over serial you can also send `PLUGIN INFO <id>` (caps, api level, memory) and
 
 - `host_api_level_min` higher than the firmware → lower it or update the submodule.
 - invalid manifest → check `meta.json` against `vendor/cdc-badge-plugins/docs/manifest_schema.md`.
-- plugin too large → shrink the wasm / `linear_memory_kb`.
+- plugin too large → shrink the wasm / `linear_memory_kb`; "module starts with
+  1088 KB linear memory" means the 32 KiB stack setting of `.cargo/config.toml`
+  is missing.
+
+## Emulator (no badge)
+
+`python3 tools/badge.py emulate <name>` runs the plugin against the firmware's
+own host API bodies (level 0.9), WAMR and drawing stack; frames are
+pixel-identical to the e-paper. `--headless --keys 1,2,Y,N! --frames out/`
+scripts a run (`N!` = long N, cancels the top modal or view), `--cmd "<args>"`
+runs `PLUGIN CMD` and prints the `| ` reply lines and the status line, and the
+terminal of an interactive run is a serial-like console (`help`).
+
+- Real: views, canvas, NVS and vFAT (files under `--data`), crypto, HTTP and
+  sockets over the host network, the firmware rules for foreground-only UI,
+  locked badge, `linear_memory_kb`, network budget and prerequisites.
+- Frame sequences (`canvas::frames_*`) play at the firmware pace and end
+  with `FRAMES_DONE`; `--frames` captures every frame.
+- Alarms ring on screen with the firmware alarm view (Y stops, N snoozes);
+  the frontlight blinking is a log line, and so is the feedback toast of a
+  secure-element key operation (`Feedback: service=.. op=.. result=..`).
+- GPIO/PWM/ADC/I2C/SAO: firmware capability and pin checks over virtual pins
+  (output changes are logged, inputs read their pull level, ADC reads 0, the
+  I2C bus is empty, no SAO).
+- Stubbed (`HOST_ERR_NOT_SUPPORTED`, logged): Bluetooth, pixel strip, USB CDC.
+  Badge-to-badge messages are JSON files under `<data>/msg/out/`.
+- The secure element is a plaintext software mock: never treat it as secure.
 
 ## Interpret the error codes
 

@@ -19,12 +19,13 @@ and re-acquire WiFi mid-session.
 
 ```rust
 wifi::request(timeout_ms: u32) -> Result<()>;   // ask host to bring WiFi up
-wifi::release();                                 // release the reservation
+wifi::release() -> Result<()>;                   // Err(NotFound) without a hold
+wifi::Hold::request(timeout_ms) -> Result<Hold>; // releases the hold on drop
 wifi::is_connected() -> bool;
-wifi::ssid() -> Option<String>;                  // current network SSID
-wifi::ip() -> Option<String>;                    // dotted-decimal IPv4
+wifi::ssid() -> Result<String>;                  // current network SSID
+wifi::ip() -> Result<String>;                    // dotted-decimal IPv4
 wifi::rssi() -> i8;                              // dBm
-wifi::mac() -> Option<[u8; 6]>;                  // station MAC
+wifi::mac() -> Result<[u8; 6]>;                  // station MAC
 wifi::start_scan() -> Result<()>;               // async scan
 wifi::scan_done() -> bool;
 wifi::scan_results(max: usize) -> Result<Vec<ScanResult>>;
@@ -35,10 +36,10 @@ wifi::scan_results(max: usize) -> Result<Vec<ScanResult>>;
 // illustrative (SDK wifi.rs)
 wifi::request(10_000)?;
 if wifi::is_connected() {
-    let here = wifi::ssid().unwrap_or_default();
+    let here = wifi::ssid().unwrap_or_default();  // Result<String>
     // ... use http/socket ...
 }
-wifi::release();
+wifi::release()?;
 ```
 
 ## http (module `http`, capability `http`)
@@ -113,8 +114,8 @@ State:
 
 ```rust
 ble::is_enabled() -> bool;
-ble::mac() -> Option<[u8; 6]>;
-ble::device_name() -> Option<String>;
+ble::mac() -> Result<[u8; 6]>;
+ble::device_name() -> Result<String>;
 ble::rssi() -> i8;                              // dBm, 0 when idle
 ```
 
@@ -176,13 +177,15 @@ the firmware-owned peer picker and consent/progress UI. Payload bytes are opaque
 text MIME types are UTF-8.
 
 Constants: `PAYLOAD_MAX = 4096`, `MIME_MAX = 64`, `FLAG_PERSIST = 0x01`
-(remember the verified pairing for the session; dropped on reboot).
+(remember the peer for the session: every send still shows the numeric
+comparison; once the link is encrypted this badge accepts that peer's offers
+without its consent prompt while unlocked; RAM only, dropped on reboot).
 
 ```rust
 msg::register_handler(mime_type: &str, action_id: u32) -> Result<()>;
 msg::unregister_handler(mime_type: &str) -> Result<()>;
-msg::consume(max_len: usize) -> Option<Received>;          // Received { mime: String, data: Vec<u8> }
-msg::consume_text(max_len: usize) -> Option<(String, String)>;  // (mime, text)
+msg::consume(max_len: usize) -> Result<Received>;          // Received { mime: String, data: Vec<u8> }
+msg::consume_text(max_len: usize) -> Result<(String, String)>;  // (mime, text)
 
 msg::send_interactive(mime_type: &str, data: &[u8]) -> Result<()>;
 msg::send_interactive_with(mime_type: &str, data: &[u8], flags: u32) -> Result<()>;
@@ -198,7 +201,7 @@ msg::send_with(addr: [u8; 6], addr_type: u8, mime_type: &str, data: &[u8], flags
 // illustrative (SDK msg.rs)
 msg::register_handler("text/plain", ACT_RECV)?;
 // in plugin_on_action(ACT_RECV, ...):
-if let Some((mime, text)) = msg::consume_text(msg::PAYLOAD_MAX) { /* ... */ }
+if let Ok((mime, text)) = msg::consume_text(msg::PAYLOAD_MAX) { /* ... */ }
 // sending:
 msg::send_text_interactive_with("ping", msg::FLAG_PERSIST)?;
 ```

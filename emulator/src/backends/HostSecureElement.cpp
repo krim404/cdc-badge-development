@@ -9,7 +9,7 @@
  *   - `<data>/se/rmem_<slot>.json`: {"module_id", "flags", "name",
  *                                    "payload": "<base64>"} for records
  *     written with the firmware RMemHeader convention, or {"raw": "<base64>"}
- *     for headerless writes. magic/checksum are reconstructed on read, so a
+ *     for headerless writes. magic/crc/slot are reconstructed on read, so a
  *     hand-edited payload stays consistent (FR-020: the byte layout handed to
  *     plugins matches the firmware).
  */
@@ -55,19 +55,29 @@ constexpr uint8_t kRmemMagic = 0xCD;
 using RMemHeader = cdc::hal::ISecureElement::RMemHeader;
 constexpr uint8_t kRmemNameLen = cdc::hal::ISecureElement::RMEM_NAME_LEN;
 
-/// XOR checksum over moduleId, flags, name and payload - the convention the
-/// binary rmemWriteWithHeader used; reconstructed on every read so edited
-/// JSON stays self-consistent.
-uint8_t rmemChecksum(const RMemHeader& header, const uint8_t* payload)
+constexpr uint32_t kCrc32Polynomial = 0xEDB88320u;  // IEEE 802.3, reflected
+
+/// CRC-32 (IEEE 802.3) continued from `crc`, equal to esp_rom_crc32_le.
+uint32_t crc32Le(uint32_t crc, const uint8_t* data, size_t len)
 {
-    uint8_t checksum = header.moduleId ^ header.flags;
-    for (size_t i = 0; i < kRmemNameLen; ++i) {
-        checksum ^= static_cast<uint8_t>(header.name[i]);
+    crc = ~crc;
+    for (size_t i = 0; i < len; ++i) {
+        crc ^= data[i];
+        for (int bit = 0; bit < 8; ++bit) {
+            crc = (crc >> 1) ^ (kCrc32Polynomial & (0u - (crc & 1u)));
+        }
     }
-    for (uint16_t i = 0; i < header.payloadLen; ++i) {
-        checksum ^= payload[i];
-    }
-    return checksum;
+    return ~crc;
+}
+
+/// Record CRC as the firmware computes it: the header with `crc` zero, then
+/// the payload. Reconstructed on every read so edited JSON stays consistent.
+uint32_t rmemCrc(RMemHeader header, const uint8_t* payload)
+{
+    header.crc = 0;
+    const uint32_t crc =
+        crc32Le(0, reinterpret_cast<const uint8_t*>(&header), sizeof(header));
+    return crc32Le(crc, payload, header.payloadLen);
 }
 
 bool saveEccKey(const std::string& path, uint8_t curveByte,
@@ -105,8 +115,8 @@ bool loadEccKey(const std::string& path, uint8_t& curveByte, uint8_t priv[32])
 
 /// Load an R-Memory slot as the exact byte image a plugin would read from
 /// the chip: header-form records are re-serialised (RMemHeader + payload,
-/// magic/checksum reconstructed), raw records decode verbatim.
-bool loadRmemBytes(const std::string& path, std::vector<uint8_t>& out)
+/// magic/crc/slot reconstructed), raw records decode verbatim.
+bool loadRmemBytes(const std::string& path, uint16_t slot, std::vector<uint8_t>& out)
 {
     cJSON* root = emu::jsonReadFile(path);
     if (!root) {
@@ -137,7 +147,8 @@ bool loadRmemBytes(const std::string& path, std::vector<uint8_t>& out)
                        : 0;
     std::strncpy(header.name, name->valuestring, kRmemNameLen - 1);
     header.payloadLen = static_cast<uint16_t>(body.size());
-    header.checksum = rmemChecksum(header, body.data());
+    header.slot = slot;
+    header.crc = rmemCrc(header, body.data());
 
     out.resize(sizeof(RMemHeader) + body.size());
     std::memcpy(out.data(), &header, sizeof(header));
@@ -218,6 +229,19 @@ std::string HostSecureElement::rmemPath(uint16_t slot) const
     char name[32];
     snprintf(name, sizeof(name), "rmem_%u.json", slot);
     return (fs::path(base_dir_) / "se" / name).string();
+}
+
+SeResult HostSecureElement::pairingKeyWrite(uint8_t slot, const uint8_t pub[32])
+{
+    (void)slot;
+    (void)pub;
+    return SeResult::NOT_SUPPORTED;
+}
+
+SeResult HostSecureElement::pairingKeyInvalidate(uint8_t slot)
+{
+    (void)slot;
+    return SeResult::NOT_SUPPORTED;
 }
 
 SeResult HostSecureElement::eccGenerate(uint8_t slot, EccCurve curve)
@@ -318,7 +342,19 @@ bool HostSecureElement::eccSlotUsed(uint8_t slot) const
 SeResult HostSecureElement::ecdsaSign(uint8_t slot, const uint8_t* msg,
                                       size_t msgLen, uint8_t* sig, size_t* sigLen)
 {
-    if (slot >= ECC_SLOT_COUNT || !msg || !sig) {
+    if (!msg) {
+        return SeResult::INVALID_PARAM;
+    }
+    // The interface contract: hash internally, emit raw R||S (64 bytes).
+    uint8_t hash[32];
+    mbedtls_sha256(msg, msgLen, hash, 0);
+    return ecdsaSignDigest(slot, hash, sig, sigLen);
+}
+
+SeResult HostSecureElement::ecdsaSignDigest(uint8_t slot, const uint8_t digest[32],
+                                            uint8_t* sig, size_t* sigLen)
+{
+    if (slot >= ECC_SLOT_COUNT || !digest || !sig) {
         return SeResult::INVALID_PARAM;
     }
     uint8_t curveByte = 0;
@@ -330,10 +366,6 @@ SeResult HostSecureElement::ecdsaSign(uint8_t slot, const uint8_t* msg,
         return SeResult::INVALID_PARAM;
     }
 
-    // The interface contract: hash internally, emit raw R||S (64 bytes).
-    uint8_t hash[32];
-    mbedtls_sha256(msg, msgLen, hash, 0);
-
     mbedtls_ecp_group grp;
     mbedtls_mpi       d, r, s;
     mbedtls_ecp_group_init(&grp);
@@ -344,7 +376,7 @@ SeResult HostSecureElement::ecdsaSign(uint8_t slot, const uint8_t* msg,
     const bool ok =
         mbedtls_ecp_group_load(&grp, MBEDTLS_ECP_DP_SECP256R1) == 0 &&
         mbedtls_mpi_read_binary(&d, priv, kPrivKeyLen) == 0 &&
-        mbedtls_ecdsa_sign(&grp, &r, &s, &d, hash, sizeof(hash), hostRng,
+        mbedtls_ecdsa_sign(&grp, &r, &s, &d, digest, 32, hostRng,
                            nullptr) == 0 &&
         mbedtls_mpi_write_binary(&r, sig, 32) == 0 &&
         mbedtls_mpi_write_binary(&s, sig + 32, 32) == 0;
@@ -392,7 +424,7 @@ SeResult HostSecureElement::rmemRead(uint16_t slot, uint8_t* data,
         return SeResult::INVALID_PARAM;
     }
     std::vector<uint8_t> record;
-    if (!loadRmemBytes(rmemPath(slot), record)) {
+    if (!loadRmemBytes(rmemPath(slot), slot, record)) {
         return SeResult::SLOT_EMPTY;
     }
     const uint16_t n =
@@ -460,7 +492,7 @@ SeResult HostSecureElement::rmemReadWithHeader(uint16_t slot, RMemHeader* header
     if (slot >= RMEM_SLOT_COUNT) {
         return SeResult::INVALID_PARAM;
     }
-    if (!loadRmemBytes(rmemPath(slot), record) ||
+    if (!loadRmemBytes(rmemPath(slot), slot, record) ||
         record.size() < sizeof(RMemHeader)) {
         return SeResult::SLOT_EMPTY;
     }
