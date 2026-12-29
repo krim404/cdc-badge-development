@@ -33,6 +33,7 @@ Read or run the closest one first (`badge emulate <name>`):
 | large download, search, alarms, badge-to-badge | the vendored plugin `congress` |
 | short messages between badges | `examples/mini_messenger` |
 | scanner on the UART, plugin trigger, QR code, vCard, 2FA entry | the vendored plugin `qr_totp` |
+| reading ZIP and JSON files, drawing QR, Aztec, PDF417 and Code 128, calling another plugin | the vendored plugin `wallet` |
 | LED and button on Grove, pin trigger | `examples/grove_blink` |
 | LED strip in the background | the vendored plugin `grove_led` |
 | TCP server on the badge | the vendored plugin `webserver` |

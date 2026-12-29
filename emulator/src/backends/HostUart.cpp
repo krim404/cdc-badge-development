@@ -70,24 +70,41 @@ public:
 
     std::string scan(const std::string& text) const
     {
-        if (!(registerAt(kRegOutput) & kOutputFramed)) {
-            return text + "\r";
+        const uint8_t output = registerAt(kRegOutput);
+        std::string data;
+        if (output & kOutputPrefix) {
+            for (uint16_t i = 0; i < registerAt(kRegPrefixLength) >> 4; ++i) {
+                data += static_cast<char>(registerAt(static_cast<uint16_t>(kRegPrefix + i)));
+            }
+        }
+        if (output & kOutputCodeId) {
+            data += kQrCodeId;
+        }
+        data += text;
+        if (!(output & kOutputFramed)) {
+            return data + "\r";
         }
         std::string frame(1, kScanHead);
-        frame += static_cast<char>((text.size() >> 8) & 0xFF);
-        frame += static_cast<char>(text.size() & 0xFF);
-        return frame + text;
+        frame += static_cast<char>((data.size() >> 8) & 0xFF);
+        frame += static_cast<char>(data.size() & 0xFF);
+        return frame + data;
     }
 
 private:
     static constexpr uint8_t  kHead[2] = {0x7E, 0x00};
     static constexpr uint8_t  kTypeRead = 0x07;
     static constexpr uint8_t  kTypeWrite = 0x08;
+    static constexpr uint8_t  kTypeSave = 0x09;
     static constexpr size_t   kFixedBytes = 6;  // head, type, count, register
     static constexpr size_t   kCrcBytes = 2;
     static constexpr char     kScanHead = 0x03;
     static constexpr uint16_t kRegOutput = 0x0060;
     static constexpr uint8_t  kOutputFramed = 0x80;
+    static constexpr uint8_t  kOutputPrefix = 0x08;
+    static constexpr uint8_t  kOutputCodeId = 0x04;
+    static constexpr uint16_t kRegPrefixLength = 0x0062;  // bits 7-4
+    static constexpr uint16_t kRegPrefix = 0x0063;
+    static constexpr char     kQrCodeId = 'Q';
 
     uint8_t registerAt(uint16_t reg) const
     {
@@ -147,6 +164,9 @@ private:
                 registers_[static_cast<uint16_t>(reg + i)] = received_[kFixedBytes + i];
             }
             fprintf(stderr, "I (HostUart) scanner register 0x%04X: %u byte(s) written\n", reg, count);
+            reply({0x00});
+        } else if (crc == sent && type == kTypeSave) {
+            fprintf(stderr, "I (HostUart) scanner settings saved\n");
             reply({0x00});
         } else if (crc == sent && type == kTypeRead) {
             std::vector<uint8_t> values;

@@ -41,7 +41,7 @@ PLUGINS = {
     name: ["--offline", "--keys", TOUR, "--seconds", "2"]
     for name in ("badge_finder", "ble_scanner", "congress", "grove_led",
                  "home_assistant", "llm_chat", "matrix", "name_badge", "snake",
-                 "ssh", "thermo_printer", "webserver")
+                 "ssh", "thermo_printer", "wallet", "webserver")
 }
 # The probe starts by itself after some seconds and calls every SDK function.
 PLUGINS["sdk_probe"] = ["--keys", "wait:6000"]

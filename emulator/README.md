@@ -118,7 +118,9 @@ python tools/badge.py emulate qr_totp --scanner
 - With `--scanner` a simulated GM6x scanner is connected instead. It answers
   register reads and writes, and sends a scan with a length header only after
   the plugin set bit 7 of its output register 0x0060, else as text with a
-  carriage return. The other registers are stored and have no effect.
+  carriage return. It puts the prefix and the identifier of a QR code in front of
+  the data when bits 3 and 2 of that register ask for them, and acknowledges the
+  save command. The other registers are stored and have no effect.
 - Bytes take their time on the line at the baud rate the port was opened with.
   Bytes that arrive while no port is open or while the receive buffer is full
   are lost. Bytes the plugin sends without a scanner are logged in hex.
