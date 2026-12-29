@@ -30,7 +30,14 @@ wifi::start_scan() -> Result<()>;               // async scan
 wifi::scan_done() -> bool;
 wifi::scan_results(max: usize) -> Result<Vec<ScanResult>>;
 // ScanResult { ssid: String, bssid: [u8; 6], rssi: i8, channel: u8, auth_mode: u8 }
+wifi::start_scan_channel(channel: u8) -> Result<()>;   // one channel, 0 = all
+wifi::RadioHold::request() -> Result<RadioHold>;       // radio on without joining a network
+wifi::ftm_start(bssid: &[u8; 6], channel: u8, frames: u8) -> Result<()>;  // distance to a responder
+wifi::ftm_result() -> Result<FtmResult>;               // FtmResult { status, rssi, frames, dist_cm }
+wifi::FtmResponder::start(ssid: &str) -> Result<FtmResponder>;  // stops on drop
 ```
+
+`plugins/badge_finder` uses the radio hold and the FTM ranging.
 
 ```rust
 // illustrative (SDK wifi.rs)
@@ -53,7 +60,7 @@ http::GET   = 0;  http::POST = 1;  http::PUT = 2;  http::DELETE = 3;
 
 http::Request::open(method: u8, url: &str, timeout_ms: u32) -> Result<Request>;
 req.header(key: &str, value: &str) -> Result<()>;
-req.body(body: &[u8]) -> Result<()>;          // host adds Content-Length
+req.body(body: &[u8]) -> Result<()>;          // at most 1 MiB; host adds Content-Length
 req.perform() -> Result<i32>;                 // returns HTTP status code
 req.content_length() -> usize;                // 0 if unknown/chunked
 req.read_to_string() -> Result<String>;       // streams ~1 KiB chunks, UTF-8
@@ -155,7 +162,12 @@ ble::consume_read(buf: &mut [u8]) -> Result<usize>;
 ble::write_char(conn: u32, value_handle: u16, data: &[u8], with_response: bool) -> Result<()>;
 ble::subscribe(conn: u32, cccd_handle: u16, action_id: u32) -> Result<()>;
 ble::consume_notification(buf: &mut [u8]) -> Result<Option<(u16, usize)>>;  // (value_handle, len)
+ble::scan_is_badge(addr: &[u8; 6]) -> Result<bool>;          // device of the last scan is a badge
+ble::Track::start(addr: &[u8; 6]) -> Result<Track>;          // record its signal strength, stops on drop
+track.samples(max: usize) -> Result<Vec<RssiSample>>;        // RssiSample { rssi: i8, age_ms: u32 }
 ```
+
+A peer the badge itself is paired with is refused with `Err(NoCapability)`.
 
 `connect` completion arrives as a `BLE_CONNECTED` event; read it with
 `conn_handle`. See `plugins/ble_scanner` for central scanning.
@@ -186,6 +198,8 @@ msg::register_handler(mime_type: &str, action_id: u32) -> Result<()>;
 msg::unregister_handler(mime_type: &str) -> Result<()>;
 msg::consume(max_len: usize) -> Result<Received>;          // Received { mime: String, data: Vec<u8> }
 msg::consume_text(max_len: usize) -> Result<(String, String)>;  // (mime, text)
+msg::sender() -> Result<Sender>;                           // name, address and whether the badge is known
+msg::send_status() -> Result<SendStatus>;                  // Idle | Pending | Delivered | Failed(why)
 
 msg::send_interactive(mime_type: &str, data: &[u8]) -> Result<()>;
 msg::send_interactive_with(mime_type: &str, data: &[u8], flags: u32) -> Result<()>;

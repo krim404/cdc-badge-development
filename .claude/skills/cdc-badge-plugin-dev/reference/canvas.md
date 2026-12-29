@@ -69,6 +69,7 @@ exceptions (`0x0A` / `0x0D`) are in `ui-views.md` (Icons & symbols).
 canvas::draw_rect(x, y, w, h, filled: bool);   // filled = solid black, else outline
 canvas::hline(x, y, w);                         // horizontal line (dividers)
 canvas::vline(x, y, h);                         // vertical line
+canvas::draw_icon(x, y, icon_id: u16);          // built-in 16x16 icon (ids: ui-views.md)
 ```
 
 All coordinates are `i16`, relative to the canvas body top-left.
@@ -124,7 +125,8 @@ when the value/scene is static.
 
 For a short fixed animation (a pulse, a padlock, a loading figure) hand the
 firmware a set of 1-bpp frames and let it play them; it owns the pacing and the
-refreshes, and a frame advances only once it is on the panel.
+refreshes. The sequence keeps its total time: a panel slower than the frame
+time skips overdue frames, the final frame always shows.
 
 ```rust
 canvas::frame_bytes(width: u16, height: u16) -> usize;      // bytes of one frame (rows byte-padded)
@@ -167,7 +169,7 @@ Optional inline widgets the host focuses and drives, so you do not parse keystro
 for sliders/text yourself:
 
 ```rust
-canvas::add_slider(widget_id, min, max, initial, step);  // left/right key steps value
+canvas::add_slider(widget_id, min, max, initial, step);  // 6 and 2 increase, 4 and 8 decrease
 canvas::add_text(widget_id, max_len: u16, initial: Option<&str>);  // T9 text field
 canvas::add_button(widget_id);                           // Y on focus = committed
 canvas::remove_widget(widget_id);
@@ -190,6 +192,8 @@ The canvas fires two separate actions, set in `push(title, key_action_id, widget
 
 So read the pressed key from **`user_data`**, never `idx` (the #1 canvas mistake,
 see `pitfalls.md`). With no focused widget, every key reaches `key_action_id`.
+With `key_action_id` 0 the canvas has no key action: `N` closes it and the other
+keys do nothing.
 
 **Back-key footgun & key conventions:** the canvas key callback receives *every* key
 while the canvas is foreground, so you must follow the keypad conventions yourself

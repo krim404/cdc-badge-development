@@ -355,6 +355,10 @@ def cmd_emulate(a: argparse.Namespace) -> None:
         cmd += ["--data", a.data]
     if a.offline:
         cmd.append("--offline")
+    if a.scanner:
+        cmd.append("--scanner")
+    if a.speech:
+        cmd.append("--speech")
     if a.seconds is not None:
         cmd += ["--seconds", str(a.seconds)]
     if a.ticks is not None:
@@ -427,7 +431,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--no-build", action="store_true", help="use the existing .wasm")
     sp.add_argument("--headless", action="store_true", help="no window; PNG/hash output only")
     sp.add_argument("--keys", help="scripted keypad sequence, e.g. 1,2,Y,N "
-                                   "(5! = long press, @name = EventBus event)")
+                                   "(5! = long press, @name = EventBus event, "
+                                   "C = close the plugin, scan:<text>, uart:<hex>, "
+                                   "pin:<gpio>=<0|1|z>, wait:<ms>)")
     sp.add_argument("--fail-prereq", help="force a declared prerequisite to fail "
                                           "(tests the plugin's error path)")
     sp.add_argument("--cmd", help="plugin command channel payload (inline or @file)")
@@ -436,6 +442,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--snapshot", help="compare frames against references in this directory")
     sp.add_argument("--data", help="base dir for NVS / vFAT sandbox / SE store")
     sp.add_argument("--offline", action="store_true", help="network calls fail; WiFi stays on")
+    sp.add_argument("--scanner", action="store_true",
+                    help="connect a simulated GM6x QR scanner to the plugin UART")
+    sp.add_argument("--speech", action="store_true", help="print the speech output")
     sp.add_argument("--seconds", type=int, help="advance the virtual clock by N seconds")
     sp.add_argument("--ticks", type=int, help="advance the virtual clock by N 50 ms ticks")
     sp.set_defaults(func=cmd_emulate)

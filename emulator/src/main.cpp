@@ -49,7 +49,11 @@ void usage(const char* argv0)
             "Options:\n"
             "  --headless        run without a window (PNG/hash output only)\n"
             "  --keys <seq>      scripted keypad sequence, e.g. 1,2,Y,N\n"
-            "                    (5! = long press, @name[:v] = EventBus event)\n"
+            "                    (5! = long press, @name[:v] = EventBus event,\n"
+            "                    L = lock, U = unlock, C = close the plugin,\n"
+            "                    scan:<text>, uart:<hex>, pin:<gpio>=<0|1|z>, wait:<ms>)\n"
+            "  --scanner         connect a simulated GM6x QR scanner to the plugin UART\n"
+            "  --speech          print the speech output as '> ' lines\n"
             "  --fail-prereq <n> force a declared prerequisite to fail (error-path test)\n"
             "  --cmd <str|@file> feed the plugin command channel (plugin_on_cmd)\n"
             "  --msg-in <file>   inject an incoming message packet (JSON, same\n"
@@ -153,6 +157,10 @@ int main(int argc, char** argv)
             options.run_ticks = atoll(next("--ticks"));
         } else if (arg == "--serve") {
             options.serve_seconds = atoll(next("--serve"));
+        } else if (arg == "--scanner") {
+            options.scanner = true;
+        } else if (arg == "--speech") {
+            options.speech = true;
         } else if (arg == "--sim-light-sleep") {
             options.sim_light_sleep = true;
         } else if (arg == "--sim-deep-sleep") {

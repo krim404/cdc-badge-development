@@ -30,7 +30,7 @@ submodules under `vendor/` and stays current when you update them
 
 - Developer docs: [`vendor/cdc-badge-os/website/src/content/docs/dev/`](../vendor/cdc-badge-os/website/src/content/docs/dev/)
   (plugin-sdk, host-api, architecture, and `proto/serial-commands.md`)
-- Feature specifications: [`vendor/cdc-badge-os/specs/`](../vendor/cdc-badge-os/specs/)
+- Architecture decisions: [`vendor/cdc-badge-os/website/src/content/docs/dev/adr/`](../vendor/cdc-badge-os/website/src/content/docs/dev/adr/)
 - Upload tool used by `badge flash`: [`vendor/cdc-badge-os/tools/upload.py`](../vendor/cdc-badge-os/tools/upload.py)
 
 ## Keeping it current

@@ -12,7 +12,7 @@ at runtime with `HOST_ERR_NO_CAPABILITY`. Full field rules: `manifest_schema.md`
 {
   "id": "hello",
   "version": "0.1.0",
-  "host_api_level_min": "0.9",
+  "host_api_level_min": "0.9.4",
   "linear_memory_kb": 192,
   "i18n": { "default_language": "en",
             "meta": { "name": { "en": "Hello" }, "description": { "en": "..." } },
@@ -22,6 +22,7 @@ at runtime with `HOST_ERR_NO_CAPABILITY`. Full field rules: `manifest_schema.md`
     "ble": false, "vfat": false, "vcard": false, "alarm": false,
     "display_lowlevel": false, "usb_cdc": false,
     "pixel_strip": false, "ui_exclusive": false,
+    "uart": false, "spi": false, "key_access": false,
     "background": false, "autoload": false, "prevent_sleep": false,
     "grove": false, "sao": false,
     "gpio_pins": [], "pwm_pins": [], "adc_pins": [], "i2c_bus": [],
@@ -40,6 +41,12 @@ link a 32 KiB shadow stack through `.cargo/config.toml`
 starts with 1088 KB. `dlmalloc` grows the heap in 64 KB pages, so budget the
 peak heap on top (the templates use 192).
 
+`plugin_main!()` writes the host API level of the vendored SDK into the module, and
+the firmware refuses a module whose level is above its own. A plugin built here
+therefore needs a firmware with host API `0.9.4`, also when it uses older functions
+only; keep `host_api_level_min` at that level, so that the web flasher says so
+before the upload. `PLUGIN INFO <id>` and the load error name both levels.
+
 ## Capability gating (runtime)
 
 A gated call checks the declared capability first; denial returns
@@ -57,6 +64,9 @@ A gated call checks the declared capability first; denial returns
 | `host_ext_feature_register_handler(name, ...)` | `provides` contains `name` |
 | `host_socket_*` | `socket: true` |
 | `host_display_*` (low-level GFX) | `display_lowlevel: true` |
+| `host_uart_*` | `uart: true`, and each pin granted like a GPIO pin |
+| `host_spi_*` | `spi: true`, and each pin granted like a GPIO pin |
+| `host_key_*` | `key_access: true` (gets a second warning before the first start) |
 | `host_ble_*` | `ble: true` |
 | `host_msg_*` | `ble: true` **and** non-empty `message_types` |
 | `host_usb_cdc_*` | `usb_cdc: true` |
@@ -72,6 +82,8 @@ A gated call checks the declared capability first; denial returns
 |------------|--------|
 | `background` | Permission to stay loaded and keep receiving `plugin_on_tick` after the user leaves; the plugin must call `lifecycle::set_resident(true)` to stay. |
 | `autoload` | Permission to be loaded at boot, headless (`plugin_init`, no `on_enter`); the plugin stays only after `lifecycle::set_resident(true)` in `plugin_init`. Orthogonal to `background`. |
+| `uart_trigger` | `{"rx": 3, "baud": 9600, "heads": [3, 4]}`: a framed message on the RX pin starts the plugin (`hardware.md`). Needs `uart`. |
+| `gpio_trigger` | `{"pin": 2, "edge": "falling", "pull": "up", "debounce_ms": 20}`: a level change starts the plugin (`hardware.md`). |
 | `prevent_sleep` | Holds a sleep inhibitor while loaded; lock screen shows the caffeinated icon. |
 
 ## Hardware shortcuts
@@ -83,7 +95,8 @@ A gated call checks the declared capability first; denial returns
 
 ## Static checks at load
 
-`host_api_level_min` has the firmware's major and a minor not above it;
+`host_api_level_min` (`MAJOR.MINOR` or `MAJOR.MINOR.PATCH`) has the firmware's
+major and is not above its level;
 `linear_memory_kb` in `[16, 4096]` (rounded up to 64 KB pages, it caps the
 linear memory); `i2c_bus` does not name bus 0; `rmem`/`ecc` names 1-15 chars
 (`rmem` also needs `nvs_namespace`); `ble_service_uuids` are lowercase 128-bit
@@ -142,7 +155,7 @@ stops the start. `on_fail` is `abort` (default) | `warn` | `callback`.
 
 Fallible calls return `cdc_badge_plugin::Result<T>` with one `Error` enum mapping
 the `HOST_ERR_*` codes: `InvalidArg`, `NoCapability`, `NotFound`, `Timeout`,
-`NoMemory`, `Busy`, `NotSupported`, `RmemFull`, `Generic`, `Other(code)`. Use `?`.
+`NoMemory`, `Busy`, `NotSupported`, `RmemFull`, `Cooldown`, `Generic`, `Other(code)`. Use `?`.
 A lookup that can miss returns `Result<Option<T>>` (`Ok(None)` when the item
 is absent, e.g. `nvs::get_u32`, `cmd::consume`, `keypad::consume_next`);
 infallible reads return the value directly. `log::if_err(tag, result)` logs a

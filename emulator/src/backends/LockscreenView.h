@@ -6,6 +6,9 @@
  *        PinManager. Registered plugin quick-actions
  *        (host_lockscreen_register_action) are listed and can be triggered
  *        with their digit, exactly like the badge's lockscreen menu.
+ *
+ * The same view stands for the unlocked home screen while the plugin is
+ * closed on the awake badge (setClosed); Y then starts the plugin.
  */
 #pragma once
 
@@ -16,6 +19,12 @@ namespace emu {
 class LockscreenView : public cdc::ui::ViewBase {
 public:
     using Callback = void (*)(void* ctx);
+
+    LockscreenView();
+    ~LockscreenView() override;
+
+    /// Unlocks, or starts the closed plugin, like the Y key.
+    void requestUnlock();
 
     void setOnUnlock(Callback cb, void* ctx)
     {
@@ -30,6 +39,13 @@ public:
     {
         on_top_ = cb;
         top_ctx_ = ctx;
+    }
+
+    /// true: unlocked with the plugin closed, false: locked.
+    void setClosed(bool closed)
+    {
+        closed_ = closed;
+        dirty_ = true;
     }
 
     // IView
@@ -55,6 +71,7 @@ private:
     void*    unlock_ctx_ = nullptr;
     Callback on_top_ = nullptr;
     void*    top_ctx_ = nullptr;
+    bool     closed_ = false;
 };
 
 }  // namespace emu

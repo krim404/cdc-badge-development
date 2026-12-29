@@ -192,12 +192,13 @@ lockscreen::alert(text: &str, icon: u8, action_id: u32) -> Result<()>; // persis
 - `register`: when the user opens the lockscreen context menu (KEY_BACK) and picks
   the item, `plugin_on_action(action_id, 0, 0)` fires. `label_key` is resolved via
   i18n on each render.
-- `alert`: a persistent Y/N modal over any screen, lockscreen included, that stays
-  until answered. Confirm fires `plugin_on_action(action_id, 1, 0)`, cancel fires
-  `(action_id, 0, 0)`. `icon` is a `ui::UI_ICON_*` glyph id (`ui-views.md`). Only
-  one alert can be pending at a time. Live use: `plugins/sdk_probe`. Prefer `alert`
-  over `ui::push_confirm` for a Yes/No raised from the lock-screen quick action,
-  since it shows over the lock screen and persists until answered.
+- `alert`: a persistent Y/N modal over any screen of the unlocked badge (`Err(Busy)` on
+  the locked one and while a firmware prompt is open) that stays
+  until answered. Confirm fires `plugin_on_action(action_id, 0, 1)`, cancel fires
+  `(action_id, 0, 0)`; a lock of the badge answers it with cancel. `icon` is a
+  `ui::UI_ICON_*` glyph id (`ui-views.md`). Only one alert can be pending at a time.
+  Live use: `plugins/sdk_probe`. Prefer `alert` over `ui::push_confirm` for a Yes/No
+  from a background plugin, since it needs none of the plugin's views on top.
 
 ## log (`log.rs`, no cap)
 

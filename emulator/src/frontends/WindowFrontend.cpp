@@ -141,6 +141,10 @@ int WindowFrontend::run(EmulatorCore& core, Console* console)
                     core.lock();  // L = fake lockscreen (Y unlocks)
                     break;
                 }
+                if (event.key.keysym.sym == SDLK_c) {
+                    core.closePlugin();  // C = plugin closed, badge unlocked (Y starts it)
+                    break;
+                }
                 const char key = mapKey(event.key.keysym.sym);
                 if (key) {
                     impl_->heldKey = key;

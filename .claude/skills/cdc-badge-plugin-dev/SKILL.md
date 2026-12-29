@@ -19,7 +19,8 @@ under `vendor/`.
   Rust SDK crate `cdc-badge-plugin` wraps it in safe modules:
   `ui, log, time, power, nvs, i18n, event, keypad, cmd, sysinfo, random,`
   `http, socket, wifi, ble, msg, fs, rmem, ecc, crypto, secure_element,`
-  `gpio, i2c, pwm/adc, sao, pixel_strip, canvas, display, lockscreen`.
+  `key_access, gpio, uart, spi, i2c, pwm/adc, sao, pixel_strip, canvas,`
+  `display, describe, lockscreen`.
 - **The UI is far more than the canvas.** Most plugins push ready-made host views -
   lists, sliders, context menus, toasts, Y/N confirms, info screens, T9/password/
   date/time/PIN/colour pickers - and never draw a pixel. The canvas is only for
@@ -115,7 +116,7 @@ try other PINs, repeated wrong attempts lock the badge.
   the firmware, plugin too large, or auth needed.
 - Only one program can hold the serial port - close the monitor before flashing.
 - Off-device first: `badge emulate` runs the plugin against the real firmware
-  host API (level 0.9) and drawing stack; what it emulates and what it stubs is
+  host API (level 0.9.4) and drawing stack; what it emulates and what it stubs is
   in **`reference/debugging.md`** (Emulator) and `emulator/README.md`.
 - Full manual playbook (opening the serial port by hand on macOS/Linux/Windows or
   via the VS Code Serial Monitor, the `HOST_ERR_*` table, panics, bisecting):
@@ -139,14 +140,15 @@ API reference by area (signatures + the per-view/per-call contracts):
 
 - **`reference/ui-views.md`** - host-rendered views: lists, sliders, context menus,
   toasts/messages/confirms/info, T9/password/date/time/PIN/colour pickers, navigation,
-  icons, and the `idx`/`user_data` action-callback contract table.
+  icons, speech output (`describe`), and the `idx`/`user_data` action-callback contract table.
 - **`reference/canvas.md`** - the plugin-drawn canvas: drawing primitives, fonts,
   canvas widgets, and the key/widget event flow.
 - **`reference/storage.md`** - `nvs`, `fs` (vFAT), `rmem`.
 - **`reference/connectivity.md`** - `wifi`, `http`, `socket`, `ble`, `msg`.
-- **`reference/hardware.md`** - `gpio`/`pwm`/`adc`, `i2c`, `sao`, `pixel_strip`,
+- **`reference/hardware.md`** - `gpio`/`pwm`/`adc`, `uart`, `spi`, plugin triggers, `i2c`, `sao`, `pixel_strip`,
   low-level `display`, and the pin whitelist/blocklist.
-- **`reference/crypto.md`** - `crypto` (hashing/AES), `secure_element` (ECC), `random`.
+- **`reference/crypto.md`** - `crypto` (hashing/AES), `secure_element` (ECC),
+  `key_access` (SSH login and 2FA entries with the user's consent), `random`.
 - **`reference/system.md`** - `time`, `power`, `event`, `i18n`, `keypad`, `cmd`,
   `sysinfo`, `usb`, `lockscreen`, `log`.
 

@@ -98,3 +98,12 @@ void EpdSpi::reset(uint8_t millis)
 {
     (void)millis;
 }
+
+/* The plugin SPI bus (SPI3) stays apart from the bus of the display. */
+#include "cdc_hal/ISpiBus.h"
+
+namespace cdc::hal {
+
+spi_host_device_t getSharedSpiHost() { return SPI2_HOST; }
+
+}  // namespace cdc::hal

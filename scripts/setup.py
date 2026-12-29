@@ -345,10 +345,10 @@ def ensure_wasm_opt() -> None:
 # 3b. C++ toolchain + CMake (for the off-device emulator)                     #
 # --------------------------------------------------------------------------- #
 def ensure_cpp_toolchain() -> None:
-    """Verify a C++ compiler and CMake for building the plugin emulator.
+    """Verify a C++ compiler, CMake and patch for building the plugin emulator.
 
-    In keeping with this script's philosophy (nothing system-wide), compilers
-    and CMake are verified, not installed: they come from the OS package
+    In keeping with this script's philosophy (nothing system-wide), compilers,
+    CMake and patch are verified, not installed: they come from the OS package
     manager / Xcode / Visual Studio. Missing pieces produce clear, per-OS
     install instructions instead of a half-broken automatic install.
     """
@@ -359,18 +359,21 @@ def ensure_cpp_toolchain() -> None:
         missing.append("cmake")
     if not (have("c++") or have("g++") or have("clang++") or have("cl")):
         missing.append("a C++ compiler")
+    if not have("patch"):
+        missing.append("patch")
     if missing:
         hints = {
             "Linux": "   sudo apt install build-essential cmake libsdl2-dev",
             "Darwin": "   xcode-select --install && brew install cmake sdl2",
-            "Windows": "   winget install Kitware.CMake Microsoft.VisualStudio.2022.BuildTools",
+            "Windows": "   winget install Kitware.CMake Microsoft.VisualStudio.2022.BuildTools\n"
+                       "   (patch is in usr\\bin of the Git for Windows folder: add that folder to PATH)",
         }
         print(f"   missing: {', '.join(missing)}. The emulator (badge emulate) "
               "needs them; plugins build fine without.")
         print("   install with:")
         print(hints.get(sysname, "   (install cmake and a C++17 compiler)"))
         return
-    print("   cmake + C++ compiler found")
+    print("   cmake + C++ compiler + patch found")
     # The interactive window frontend links SDL2; without the dev package the
     # emulator still builds, just headless-only (PNG output).
     if sysname != "Windows" and have("pkg-config"):

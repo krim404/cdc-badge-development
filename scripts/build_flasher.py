@@ -22,15 +22,9 @@ PLUGINS = ROOT / "plugins"
 DIST = ROOT / "dist"
 SITE = ROOT / "_site"
 WEBFLASHER = ROOT / "vendor" / "cdc-badge-plugins" / "webflasher"
+sys.path.insert(0, str(ROOT / "vendor" / "cdc-badge-plugins" / "tools"))
 # The starter is the build-smoke-test plugin; never offer it in the flasher.
 EXCLUDE = {"starter"}
-
-
-def english(field) -> str:
-    """Pick the English string from an i18n field (dict) or pass a plain value."""
-    if isinstance(field, dict):
-        return field.get("en") or next(iter(field.values()), "")
-    return str(field)
 
 
 def discover() -> list[Path]:
@@ -56,7 +50,13 @@ def stage_webflasher() -> None:
 
 
 def catalog_entry(pdir: Path, wasm: Path) -> dict:
-    """Build one catalog entry with relative (same-origin) artifact URLs."""
+    """Build one catalog entry with relative (same-origin) artifact URLs.
+
+    The size and SHA-256 of each file come from the plugin repo's own catalog
+    tool: the web flasher refuses a file that does not match them.
+    """
+    from generate_catalog import add_file, english
+
     name = pdir.name
     manifest = json.loads((pdir / "meta.json").read_text(encoding="utf-8"))
     i18n_meta = manifest.get("i18n", {}).get("meta", {})
@@ -66,21 +66,20 @@ def catalog_entry(pdir: Path, wasm: Path) -> dict:
         "author": manifest.get("author", ""),
         "name": english(i18n_meta.get("name", name)),
         "description": english(i18n_meta.get("description", "")),
-        "icon": manifest.get("icon", "info"),
-        "host_api_level_min": manifest.get("host_api_level_min", "0.5"),
+        "host_api_level_min": manifest.get("host_api_level_min", "0.9"),
         "linear_memory_kb": manifest.get("linear_memory_kb", 64),
         "capabilities": manifest.get("capabilities", {}),
         "prerequisites": manifest.get("prerequisites", {}),
-        "wasm_size_kb": (wasm.stat().st_size + 1023) // 1024,
-        "wasm_url": f"./{name}.wasm",
-        "meta_url": f"./{name}.meta.json",
     }
-    shutil.copy2(wasm, SITE / f"{name}.wasm")
-    shutil.copy2(pdir / "meta.json", SITE / f"{name}.meta.json")
-    lang = pdir / f"{name}.lang.json"
-    if lang.is_file():
-        shutil.copy2(lang, SITE / f"{name}.lang.json")
-        entry["lang_url"] = f"./{name}.lang.json"
+    for field in ("icon", "icon_bitmap"):
+        if manifest.get(field):
+            entry[field] = manifest[field]
+    files = [("wasm", wasm, f"{name}.wasm"), ("meta", pdir / "meta.json", f"{name}.meta.json"),
+             ("lang", pdir / f"{name}.lang.json", f"{name}.lang.json")]
+    for kind, source, published in files:
+        if source.is_file():
+            shutil.copy2(source, SITE / published)
+            add_file(entry, kind, SITE / published, f"./{published}")
     return entry
 
 

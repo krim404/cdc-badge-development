@@ -5,9 +5,8 @@
  * Force-included (-include) into selected vendored translation units, see
  * CMakeLists.txt. CalEPD prints banners and per-refresh STATS straight to
  * stdout (off-device the timing numbers are always 0, since the virtual clock
- * does not advance inside a synchronous update()); Adafruit-GFX prints a
- * "write(NN) Custom font" line per classic-font glyph. stdout must stay clean
- * for machine-readable frontend output (FRAME lines, PNG data). The
+ * does not advance inside a synchronous update()). stdout must stay clean for
+ * machine-readable frontend output (FRAME lines, PNG data). The
  * function-like macro only rewrites call sites, so declarations and members
  * keep their names.
  */

@@ -73,6 +73,12 @@ if(Python3_FOUND)
     add_test(NAME alarm_cmd
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_alarm_cmd.py
                 $<TARGET_FILE:cdc-badge-emulator>)
+
+    # A frame or a pin edge starts the closed plugin, awake and locked; the
+    # speech output prints the plugin's view and announcements.
+    add_test(NAME triggers
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_triggers.py
+                $<TARGET_FILE:cdc-badge-emulator>)
 endif()
 
 # host_net_* listener end-to-end: the webserver plugin serves index.html over

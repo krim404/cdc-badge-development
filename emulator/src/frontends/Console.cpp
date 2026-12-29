@@ -51,6 +51,11 @@ constexpr const char* kHelp =
     "  offline <on|off>     toggle the network-error mode (WiFi stays on)\n"
     "  status               plugin id, uptime, network mode\n"
     "  lock | unlock        enter/leave the fake lockscreen (Y also unlocks)\n"
+    "  close                leave the plugin, the badge stays unlocked\n"
+    "  scan <text>          the QR scanner reads a code with this text\n"
+    "  uart-in <hex>        raw bytes on the plugin UART's RX line (03 00 02 68 69)\n"
+    "  pin <gpio> <0|1|z>   put a level on an input pin (z: back to its pull)\n"
+    "  speech <on|off>      print the speech output as '> ' lines\n"
     "  msg-in <file>        inject an incoming message packet (JSON)\n"
     "  ble-in <file>        (planned: inject a BLE packet - not yet)\n"
     "  quit | exit          leave the emulator\n";
@@ -60,7 +65,7 @@ bool isBadgeKey(char key)
     return (key >= '0' && key <= '9') || key == 'Y' || key == 'N';
 }
 
-/// Run one --keys style token ("5", "5!", "@battery_low").
+/// Run one --keys style token ("5", "5!", "@battery_low", "pin:3=0").
 void runKeyToken(FILE* out, EmulatorCore& core, const std::string& token)
 {
     if (token.empty()) {
@@ -68,6 +73,8 @@ void runKeyToken(FILE* out, EmulatorCore& core, const std::string& token)
     }
     if (token[0] == '@') {
         (void)core.injectEvent(token.substr(1));
+    } else if (EmulatorCore::isDeviceInput(token)) {
+        (void)core.feedDevice(token);
     } else {
         const char key = static_cast<char>(toupper(token[0]));
         if (!isBadgeKey(key)) {
@@ -327,6 +334,33 @@ bool Console::execute(EmulatorCore& core, const std::string& line)
     } else if (verb == "unlock") {
         core.unlock();
         fprintf(out, "unlocked\n");
+    } else if (verb == "close") {
+        core.closePlugin();
+        core.advance(0);
+        fprintf(out, "plugin closed, badge unlocked ('unlock' or key Y starts it)\n");
+    } else if (verb == "scan" || verb == "uart-in") {
+        if (rest.empty()) {
+            fprintf(out, "error: usage: %s\n", verb == "scan" ? "scan <text>" : "uart-in <hex bytes>");
+        } else if (core.feedDevice((verb == "scan" ? "scan:" : "uart:") + rest)) {
+            fprintf(out, "sent\n");
+        } else {
+            fprintf(out, "error: not sent (see log)\n");
+        }
+    } else if (verb == "pin") {
+        const size_t space = rest.find(' ');
+        if (space == std::string::npos ||
+            !core.feedDevice("pin:" + rest.substr(0, space) + "=" + rest.substr(space + 1))) {
+            fprintf(out, "error: usage: pin <gpio 0-48> <0|1|z>\n");
+        } else {
+            fprintf(out, "GPIO %s\n", rest.c_str());
+        }
+    } else if (verb == "speech") {
+        if (rest != "on" && rest != "off") {
+            fprintf(out, "error: usage: speech <on|off>\n");
+        } else {
+            core.setSpeech(rest == "on");
+            fprintf(out, "speech output %s\n", rest.c_str());
+        }
     } else if (verb == "msg-in") {
         if (rest.empty()) {
             fprintf(out, "error: usage: msg-in <packet.json>\n");

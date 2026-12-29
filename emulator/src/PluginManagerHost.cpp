@@ -7,10 +7,21 @@
  *        its lifecycle. Only the dispatch/cmd surface used by PluginUiState
  *        and the host_api_* families is provided here.
  */
+#include <cstdio>
 #include <cstring>
+#include <string>
+#include <utility>
+#include <vector>
 
+#include "PluginManagerHost.h"
 #include "cdc_log.h"
+#include "cdc_ui/A11yAnnouncer.h"
+#include "cdc_ui/I18n.h"
+#include "cdc_ui/ViewStack.h"
+#include "cdc_core/ModuleRegistry.h"
+#include "plugin_manager/PluginDescription.h"
 #include "plugin_manager/PluginManager.h"
+#include "plugin_manager/PluginTrigger.h"
 #include "plugin_manager/PluginUiState.h"
 #include "plugin_manager/host_api.h"
 
@@ -19,6 +30,12 @@ extern "C" void plg_event_init(void);
 extern "C" void plg_msg_pump(void);
 extern "C" void plg_net_pump(void);
 extern "C" void plg_http_pump(void);
+extern "C" void plg_key_pump(void);
+extern "C" void plg_key_main_pump(void);
+extern "C" void plg_gpio_pump(void);
+extern "C" void plg_uart_pump(void);
+extern "C" void plg_ui_on_lock(void);
+extern "C" void plg_lockscreen_on_lock(void);
 extern "C" void plg_ext_feature_pump(void);
 extern "C" bool plg_event_subscribed(const void* plugin, uint32_t event_type);
 
@@ -29,28 +46,27 @@ namespace {
 /// The one foreground plugin, owned by EmulatorCore (raw view here).
 Plugin* g_active = nullptr;
 
-/// Message wake-up support: the MIME types the session's plugin declares
-/// (kept even while the instance is unloaded) and EmulatorCore's headless
-/// loader, so an injected packet can wake an unloaded handler plugin like
-/// the badge's activateForMessageType does.
-std::vector<std::string> g_message_types;
-bool (*g_activate_hook)(void*) = nullptr;
-void* g_activate_ctx = nullptr;
+/// The session plugin and EmulatorCore's lifecycle steps for it.
+PluginManifest g_session;
+SessionHooks   g_hooks;
 
 }  // namespace
 
-/// Emulator-side hook: EmulatorCore announces the active plugin.
 void emulatorSetActivePlugin(Plugin* plugin)
 {
     g_active = plugin;
 }
 
-void emulatorSetMessageInfo(std::vector<std::string> types,
-                            bool (*activate)(void*), void* ctx)
+void emulatorSetSession(const PluginManifest& manifest, const SessionHooks& hooks)
 {
-    g_message_types = std::move(types);
-    g_activate_hook = activate;
-    g_activate_ctx = ctx;
+    g_session = manifest;
+    g_hooks = hooks;
+}
+
+void emulatorCloseUiForLock()
+{
+    plg_ui_on_lock();
+    plg_lockscreen_on_lock();
 }
 
 bool PluginManager::messageTypeInstalled(const char* mime) const
@@ -58,7 +74,7 @@ bool PluginManager::messageTypeInstalled(const char* mime) const
     if (!mime) {
         return false;
     }
-    for (const auto& type : g_message_types) {
+    for (const auto& type : g_session.capabilities.message_types) {
         if (type == mime) {
             return true;
         }
@@ -94,6 +110,7 @@ StartResult PluginManager::startPlugin(const std::string& id)
     // raw entering_ pointer that isForeground() reads.
     if (g_active && g_active->id() == id) {
         entering_ = g_active;
+        PluginDescription::instance().nameLayer(nullptr, displayName(id).c_str());
         return StartResult::Ok;
     }
     return StartResult::ManifestMissing;
@@ -118,16 +135,53 @@ bool PluginManager::isLoaded(const std::string& id) const
     return g_active && g_active->id() == id;
 }
 
-bool PluginManager::activateForMessageType(const char* mime)
+std::string PluginManager::localizedName(const PluginManifest& mf)
+{
+    return mf.displayName(cdc::ui::I18n::instance().getLanguageCode(), {});
+}
+
+std::string PluginManager::displayName(const std::string& id) const
+{
+    return id == g_session.id ? localizedName(g_session) : id;
+}
+
+bool PluginManager::messageTypeOwner(const char* mime, char* id, size_t idSize, char* name,
+                                     size_t nameSize, bool* confirmed) const
 {
     if (!messageTypeInstalled(mime)) {
+        return false;
+    }
+    std::snprintf(id, idSize, "%s", g_session.id.c_str());
+    std::snprintf(name, nameSize, "%s", localizedName(g_session).c_str());
+    *confirmed = true;
+    return true;
+}
+
+bool PluginManager::releaseCommandLoad(const std::string& id)
+{
+    if (!g_active || g_active->id() != id) {
+        return false;
+    }
+    const auto& caps = g_active->manifest().capabilities;
+    if (g_active->residentRequested() && (caps.background || caps.autoload)) {
+        return false;
+    }
+    if (g_hooks.release) {
+        g_hooks.release(g_hooks.ctx);
+    }
+    return true;
+}
+
+bool PluginManager::activateForMessage(const std::string& id)
+{
+    if (id != g_session.id) {
         return false;
     }
     if (g_active) {
         return true;  // already loaded (foreground or background resident)
     }
     // Wake the unloaded handler plugin headless, like loadIntoBackground.
-    return g_activate_hook && g_activate_hook(g_activate_ctx);
+    return g_hooks.activate && g_hooks.activate(g_hooks.ctx);
 }
 
 PluginManager::PluginManager() = default;
@@ -147,6 +201,7 @@ bool PluginManager::init()
     plugin_base_depth_ = 1;
     plg_msg_init();  // wire the deferred message-handler resolver (as on device)
     plg_event_init();  // EventBus fan-out to plugin_on_button and subscriptions
+    cdc::ui::A11yAnnouncer::instance().setPluginNameOf(&PluginDescription::nameOf);
     initialised_ = true;
     return true;
 }
@@ -189,7 +244,14 @@ void PluginManager::dispatchTick(uint64_t uptime_ms)
         if (a.button) {
             dispatchButton(a.id);
         } else {
+            // Every action of a run is delivered; the canvas is not shown between them.
+            auto& ui = PluginUiState::instance();
+            const bool more = actions.repeats(i);
+            ui.holdCanvasCommits(more);
             dispatchAction(a.id, a.idx, a.data);
+            if (!more) {
+                ui.showHeldCanvas();
+            }
         }
     }
     if (g_active &&
@@ -202,12 +264,46 @@ void PluginManager::dispatchTick(uint64_t uptime_ms)
     plg_msg_pump();
     plg_net_pump();
     plg_http_pump();
+    plg_key_pump();
+    plg_gpio_pump();
+    plg_uart_pump();
 }
 
 void PluginManager::processMainTask()
 {
     plg_ext_feature_pump();
+    plg_key_main_pump();
+    startByTrigger();
 }
+
+void PluginManager::startByTrigger()
+{
+    if (cdc::core::ModuleRegistry::instance().isLocked()) {
+        return;
+    }
+    for (PluginTrigger* trigger : PluginTrigger::all()) {
+        const std::string id = trigger->pending() ? trigger->pendingStart() : std::string();
+        if (id.empty()) {
+            continue;
+        }
+        if (entering_ && entering_->id() == id) {
+            trigger->startDone();
+            continue;
+        }
+        auto& stack = cdc::ui::ViewStack::instance();
+        if (stack.hasModal() || stack.exclusiveOwner()) {
+            return;
+        }
+        LOG_I("PluginMgr", "trigger event starts %s", id.c_str());
+        const bool started = g_hooks.start && g_hooks.start(g_hooks.ctx);
+        trigger->startDone();
+        if (!started) {
+            trigger->discard();
+        }
+        return;
+    }
+}
+
 
 void PluginManager::dispatchActionTo(Plugin* plugin, uint32_t action_id,
                                      uint32_t idx, uint32_t user_data)

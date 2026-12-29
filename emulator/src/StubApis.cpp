@@ -243,6 +243,42 @@ int host_ble_on_write_complete(uint32_t action_id)
     return HOST_ERR_NOT_SUPPORTED;
 }
 
+int host_ble_scan_is_badge(const uint8_t* addr)
+{
+    (void)addr;
+    STUB_ONCE("host_ble_scan_is_badge");
+    return HOST_ERR_NOT_SUPPORTED;
+}
+
+int host_ble_track_start(const uint8_t* addr)
+{
+    (void)addr;
+    STUB_ONCE("host_ble_track_start");
+    return HOST_ERR_NOT_SUPPORTED;
+}
+
+int host_ble_track_stop(void)
+{
+    STUB_ONCE("host_ble_track_stop");
+    return HOST_ERR_NOT_SUPPORTED;
+}
+
+int host_ble_track_samples(ble_rssi_sample_t* out, size_t* count)
+{
+    (void)out;
+    (void)count;
+    STUB_ONCE("host_ble_track_samples");
+    return HOST_ERR_NOT_SUPPORTED;
+}
+
+/* host_msg_send refuses the address of a paired host; there is none here. */
+bool plg_ble_is_paired_device(const uint8_t* addr, uint8_t addr_type)
+{
+    (void)addr;
+    (void)addr_type;
+    return false;
+}
+
 int host_usb_cdc_write(const uint8_t* data, size_t len)
 {
     (void)data;

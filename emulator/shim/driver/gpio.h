@@ -43,7 +43,12 @@ typedef enum {
 
 typedef enum {
     GPIO_INTR_DISABLE = 0,
+    GPIO_INTR_POSEDGE,
+    GPIO_INTR_NEGEDGE,
+    GPIO_INTR_ANYEDGE,
 } gpio_int_type_t;
+
+typedef void (*gpio_isr_t)(void* arg);
 
 typedef struct {
     uint64_t        pin_bit_mask;
@@ -54,13 +59,21 @@ typedef struct {
 } gpio_config_t;
 
 /* Virtual pin bank in emulator/src/backends/HostGpio.cpp: levels are kept
- * per pin, an input reads its pull level, writes are logged. */
+ * per pin, an input reads its driven level or its pull level, writes are
+ * logged. A level change calls the handler of an enabled matching interrupt. */
 esp_err_t gpio_config(const gpio_config_t* cfg);
 esp_err_t gpio_set_direction(gpio_num_t pin, gpio_mode_t mode);
 esp_err_t gpio_set_level(gpio_num_t pin, uint32_t level);
 int       gpio_get_level(gpio_num_t pin);
 esp_err_t gpio_set_pull_mode(gpio_num_t pin, gpio_pull_mode_t pull);
+esp_err_t gpio_pullup_en(gpio_num_t pin);
 esp_err_t gpio_reset_pin(gpio_num_t pin);
+esp_err_t gpio_install_isr_service(int flags);
+esp_err_t gpio_isr_handler_add(gpio_num_t pin, gpio_isr_t handler, void* arg);
+esp_err_t gpio_isr_handler_remove(gpio_num_t pin);
+esp_err_t gpio_set_intr_type(gpio_num_t pin, gpio_int_type_t type);
+esp_err_t gpio_intr_enable(gpio_num_t pin);
+esp_err_t gpio_intr_disable(gpio_num_t pin);
 
 #ifdef __cplusplus
 }

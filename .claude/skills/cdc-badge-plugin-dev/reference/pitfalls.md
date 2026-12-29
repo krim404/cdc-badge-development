@@ -54,7 +54,8 @@ The mistakes that cost real time on this platform. Apply these proactively.
   isolates you from system namespaces (WiFi creds, display, ...) and from other
   plugins; two plugins with the same namespace both refuse to start.
 - **`host_api_level_min`** must be ≤ the firmware's level, or the badge refuses to
-  load the plugin. `linear_memory_kb` is `[16, 4096]` and caps the whole linear
+  load the plugin. The build also embeds the level of the vendored SDK, with the
+  same effect: update the badge firmware when the submodules move. `linear_memory_kb` is `[16, 4096]` and caps the whole linear
   memory: a module linked with Rust's default 1 MiB stack starts with 1088 KB
   and does not load. Keep the template's `.cargo/config.toml`
   (`-zstack-size=32768`).

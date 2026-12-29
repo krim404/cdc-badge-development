@@ -1,5 +1,7 @@
 #include "EmulatorCore.h"
 
+#include "PluginManagerHost.h"
+
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -9,29 +11,40 @@
 #include <vector>
 
 #include "backends/HostDisplay.h"
+#include "backends/HostGpio.h"
 #include "backends/HostKeypad.h"
 #include "backends/HostNet.h"
 #include "backends/HostRtc.h"
 #include "backends/HostSecureElement.h"
+#include "backends/HostUart.h"
 #include "backends/LockscreenView.h"
 #include "backends/VirtualClock.h"
 
 #include "cdc_core/EventBus.h"
 #include "cdc_core/ModuleRegistry.h"
+#include "cdc_core/TropicSlotMap.h"
+#include "cdc_core/TropicStorage.h"
 #include "cdc_os_ui/AlarmService.h"
+#include "cdc_ui/A11yAnnouncer.h"
 #include "cdc_ui/I18n.h"
+#include "cdc_ui/TextCapture.h"
 #include "cdc_ui/ViewStack.h"
 #include "cdc_views/FrameSequencer.h"
+#include "goodisplay/gdey029T94.h"
 #include "plugin_manager/CapabilityChecker.h"
 #include "plugin_manager/CmdReply.h"
+#include "mod_2fa/OathStore.h"
+#include "plugin_manager/GpioTrigger.h"
 #include "plugin_manager/LockscreenRegistry.h"
 #include "plugin_manager/Plugin.h"
 #include "plugin_manager/PluginManager.h"
 #include "plugin_manager/PluginManifest.h"
 #include "plugin_manager/PluginStorage.h"
 #include "plugin_manager/Prerequisites.h"
+#include "plugin_manager/UartTrigger.h"
 #include "plugin_manager/WamrImports.h"
 #include "plugin_manager/host_api.h"
+#include "tropic_slot_map.h"
 
 extern "C" {
 #include "wasm_export.h"
@@ -45,10 +58,7 @@ void plg_set_active_plugin(void* plugin);
 #define LOG_I(tag, fmt, ...) fprintf(stderr, "I %s: " fmt "\n", tag, ##__VA_ARGS__)
 
 namespace cdc::plugin_manager {
-// Emulator-side hooks defined in PluginManagerHost.cpp / PluginStorageHost.cpp.
-void emulatorSetActivePlugin(Plugin* plugin);
-void emulatorSetMessageInfo(std::vector<std::string> types,
-                            bool (*activate)(void*), void* ctx);
+// Emulator-side hooks defined in PluginStorageHost.cpp.
 void emulatorSetStorageBase(const std::string& dir);
 void emulatorSetActiveBinary(const std::string& id, const std::string& wasmPath,
                              const std::string& langPath);
@@ -62,7 +72,14 @@ extern "C" void plg_http_on_unload(void* plugin);
 extern "C" void plg_socket_on_unload(void* plugin);
 extern "C" void plg_event_on_unload(void* plugin);
 extern "C" void plg_wifi_on_unload(void* plugin);
+extern "C" void plg_uart_on_unload(void* plugin);
+extern "C" void plg_spi_on_unload(void* plugin);
 extern "C" void plg_gpio_on_unload(void* plugin);
+
+namespace cdc::ui {
+// Alert of the locked badge for a trigger event (TriggerAlertUi.cpp).
+void triggerAlertProcess();
+}  // namespace cdc::ui
 
 namespace emu {
 
@@ -81,11 +98,40 @@ constexpr const char* TAG = "EmulatorCore";
 /// Firmware plg_tick task cadence (PluginManager.cpp TICK_INTERVAL_MS).
 constexpr int64_t kTickIntervalMs = 50;
 
+/// Ticks after which the firmware's triggers listen on the pins a plugin gave
+/// back: the port opens, the pull settles, the idle level is seen.
+constexpr int64_t kTriggerSettleTicks = 3;
+
 /// Status line buffer of `PLUGIN CMD` ("ERR handler -2147483648 truncated").
 constexpr size_t kCmdStatusLineMax = 48;
 
 /// Long-press threshold AppUi configures on the keypad.
 constexpr uint32_t kLongPressThresholdMs = 800;
+
+/// Starts each printed line of the speech output.
+constexpr const char* kSpeechLinePrefix = "> ";
+
+/// Reads "03 00 02" or "030002".
+bool hexToBytes(const std::string& hex, std::string& out)
+{
+    std::string digits;
+    for (const char c : hex) {
+        if (c == ' ') {
+            continue;
+        }
+        if (!isxdigit(static_cast<unsigned char>(c))) {
+            return false;
+        }
+        digits += c;
+    }
+    if (digits.empty() || digits.size() % 2 != 0) {
+        return false;
+    }
+    for (size_t i = 0; i < digits.size(); i += 2) {
+        out += static_cast<char>(std::stoi(digits.substr(i, 2), nullptr, 16));
+    }
+    return true;
+}
 
 bool readWholeFile(const std::string& path, std::string& out)
 {
@@ -115,6 +161,17 @@ void reportCapabilities(const cdc::plugin_manager::PluginManifest& mf)
                    "outputs are logged, inputs read their pull level, ADC "
                    "reads 0, the I2C bus is empty, no SAO is attached");
     }
+    if (c.uart || c.uart_trigger) {
+        LOG_I(TAG, "the plugin UART is a virtual line: feed it with the scan and "
+                   "uart-in commands, or connect a scanner with --scanner");
+    }
+    if (c.spi) {
+        LOG_W(TAG, "capability 'spi' runs on a bus without a device: reads give the level of the MISO pin");
+    }
+    if (c.key_access) {
+        LOG_I(TAG, "key access asks on the emulator screen, the badge PIN is 123456; "
+                   "there is no OpenPGP or FIDO2 key to list");
+    }
     if (c.pixel_strip) {
         LOG_W(TAG, "capability 'pixel_strip' is declared but UNAVAILABLE off-device");
     }
@@ -140,6 +197,42 @@ void reportCapabilities(const cdc::plugin_manager::PluginManifest& mf)
 
 }  // namespace
 
+namespace {
+
+/// Feeds the text drawn on the panel to the speech output, as AppUi does.
+void connectTextCapture()
+{
+    using cdc::ui::TextCapture;
+    auto* gfx = static_cast<Gdey029T94*>(HostDisplay::instance().getNativeHandle());
+    TextCapture::instance().setTarget(static_cast<const Adafruit_GFX*>(gfx));
+    gfx_text_hook = &TextCapture::onText;
+    gfx_fill_hook = &TextCapture::onFill;
+}
+
+/// Gives the firmware's 2FA store its slots of the secure element, as the
+/// module registry does on the badge.
+void initTotpStore()
+{
+    using cdc::core::TropicSlotMap;
+    auto& storage = cdc::core::TropicStorage::instance();
+    storage.setSecureElement(&HostSecureElement::instance());
+    (void)storage.init();
+    TropicSlotMap::SlotRange slots = {};
+    if (!TropicSlotMap::instance().getRangeByModuleId(MODULE_ID_MOD_2FA, TropicSlotMap::SlotType::RMEM,
+                                                      &slots)) {
+        LOG_E(TAG, "no secure element slots for the 2FA store");
+        return;
+    }
+    cdc::core::IModule::SlotRange range = {};
+    range.hasRmem = true;
+    range.rmemStart = slots.start;
+    range.rmemEnd = slots.end;
+    range.moduleId = MODULE_ID_MOD_2FA;
+    cdc::mod_2fa::OathStore::instance().setSlotRange(range);
+}
+
+}  // namespace
+
 struct EmulatorCore::ManifestHolder {
     cdc::plugin_manager::PluginManifest manifest;
 };
@@ -156,7 +249,7 @@ void lockscreenTopTrampoline(void* ctx)
     // The plugin's last view popped off the root lockscreen - the user left
     // the plugin, whatever path popped it (N key, host_ui_pop from a tick,
     // a trapped view). Run the residency transition.
-    static_cast<EmulatorCore*>(ctx)->lock();
+    static_cast<EmulatorCore*>(ctx)->pluginLeft();
 }
 
 }  // namespace
@@ -240,23 +333,25 @@ bool EmulatorCore::load()
         langPath = options_.wasm_path.substr(0, dot) + ".lang";
     }
     emulatorSetActiveBinary(plugin_id_, options_.wasm_path, langPath);
-    emulatorSetMessageInfo(
-        manifest_->manifest.capabilities.message_types,
-        [](void* ctx) {
-            // Wake the unloaded handler plugin headless (load + init +
-            // prerequisites, no on_enter) - the badge's loadIntoBackground.
-            auto* core = static_cast<EmulatorCore*>(ctx);
-            if (!core->instantiatePlugin()) {
-                return false;
-            }
-            int32_t rc = 0;
-            if (!core->plugin_->callI("plugin_init", {}, &rc) || rc != 0) {
-                return false;
-            }
-            core->residency_ = Residency::Background;
-            return core->runPrerequisites();
-        },
-        this);
+    SessionHooks hooks;
+    hooks.ctx = this;
+    hooks.activate = [](void* ctx) {
+        // Wake the unloaded handler plugin headless (load + init +
+        // prerequisites, no on_enter) - the badge's loadIntoBackground.
+        auto* core = static_cast<EmulatorCore*>(ctx);
+        if (!core->instantiatePlugin()) {
+            return false;
+        }
+        int32_t rc = 0;
+        if (!core->plugin_->callI("plugin_init", {}, &rc) || rc != 0) {
+            return false;
+        }
+        core->residency_ = Residency::Background;
+        return core->runPrerequisites();
+    };
+    hooks.release = [](void* ctx) { static_cast<EmulatorCore*>(ctx)->unloadPluginInstance(); };
+    hooks.start = [](void* ctx) { return static_cast<EmulatorCore*>(ctx)->openPlugin(); };
+    emulatorSetSession(manifest_->manifest, hooks);
     PluginStorage::mount();
 
     if (!initRuntime()) {
@@ -267,6 +362,7 @@ bool EmulatorCore::load()
     HostDisplay::instance().init();
     HostKeypad::instance().init();
     HostKeypad::instance().setLongPressEnabled(true, kLongPressThresholdMs);
+    connectTextCapture();
     cdc::ui::I18n::instance().init();
     (void)cdc::core::EventBus::instance().init();
     (void)PluginManager::instance().init();  // plugin base depth = lockscreen root
@@ -276,6 +372,23 @@ bool EmulatorCore::load()
     cdc::core::ModuleRegistry::instance().dispatchUnlock();
     cdc::core::EventBus::instance().process();
 
+    // The session plugin owns the triggers it declares, as an allowed plugin
+    // does on the badge.
+    const auto& caps = manifest_->manifest.capabilities;
+    UartTrigger::instance().configure(caps.uart_trigger ? plugin_id_ : std::string(),
+                                      caps.uart_trigger.value_or(UartTriggerSpec{}));
+    GpioTrigger::instance().configure(caps.gpio_trigger ? plugin_id_ : std::string(),
+                                      caps.gpio_trigger.value_or(GpioTriggerSpec{}));
+    if (caps.key_access) {
+        initTotpStore();
+    }
+    if (options_.scanner) {
+        scannerConnect();
+    }
+    if (options_.speech) {
+        setSpeech(true);
+    }
+
     return instantiatePlugin();
 }
 
@@ -283,7 +396,14 @@ bool EmulatorCore::instantiatePlugin()
 {
     using cdc::plugin_manager::Plugin;
     plugin_.reset(new Plugin());
-    if (!plugin_->load(plugin_id_, manifest_->manifest)) {
+    cdc::plugin_manager::PluginImage image;
+    image.manifest = manifest_->manifest;
+    if (!readWholeFile(options_.wasm_path, image.binary)) {
+        LOG_E(TAG, "cannot read %s", options_.wasm_path.c_str());
+        plugin_.reset();
+        return false;
+    }
+    if (!plugin_->load(plugin_id_, std::move(image))) {
         LOG_E(TAG, "wasm load/instantiate failed for %s", plugin_id_.c_str());
         plugin_.reset();
         return false;
@@ -317,6 +437,8 @@ void EmulatorCore::unloadPluginInstance()
     plg_ext_feature_on_unload(plugin_.get());
     plg_surface_on_unload(plugin_.get());
     plg_net_on_unload(plugin_.get());
+    plg_uart_on_unload(plugin_.get());
+    plg_spi_on_unload(plugin_.get());
     plg_gpio_on_unload(plugin_.get());
     plg_http_on_unload(plugin_.get());
     plg_socket_on_unload(plugin_.get());
@@ -347,26 +469,8 @@ bool EmulatorCore::validateExports()
     if (!ok) {
         return false;
     }
-    int32_t major = 0;
-    int32_t minor = 0;
-    if (!plugin_->callI("plugin_required_api_major", {}, &major) ||
-        !plugin_->callI("plugin_required_api_minor", {}, &minor)) {
-        LOG_E(TAG, "plugin_required_api_* call failed");
-        return false;
-    }
-    using cdc::plugin_manager::hostApiLevelOlder;
-    using cdc::plugin_manager::hostApiLevelSupported;
-    if (!hostApiLevelSupported(major, minor)) {
-        LOG_E(TAG, "plugin requires host API %d.%d, emulator provides %s",
-              (int)major, (int)minor, HOST_API_LEVEL_STR);
-        return false;
-    }
-    if (hostApiLevelOlder(major, minor)) {
-        LOG_W(TAG, "plugin targets the older host API %d.%d; the emulator provides %s",
-              (int)major, (int)minor, HOST_API_LEVEL_STR);
-    }
-    LOG_I(TAG, "plugin %s loaded (requires API %d.%d, emulator level %s)",
-          plugin_id_.c_str(), (int)major, (int)minor, HOST_API_LEVEL_STR);
+    // Plugin::load() has checked the API level the plugin requires.
+    LOG_I(TAG, "plugin %s loaded (emulator host API %s)", plugin_id_.c_str(), HOST_API_LEVEL_STR);
     return true;
 }
 
@@ -463,6 +567,7 @@ void EmulatorCore::renderIfNeeded(bool force)
     } else if (force) {
         HostDisplay::instance().captureFrame();
     }
+    printSpeech();
 }
 
 void EmulatorCore::injectKey(char key, bool longPress)
@@ -489,28 +594,41 @@ void EmulatorCore::injectKey(char key, bool longPress)
     // Leaving the plugin (its last view popping onto the root lockscreen)
     // raises a deferred lock via the lockscreen's became-top hook; the WASM
     // frame that triggered the pop has unwound by now, so it is safe here.
-    processPendingLock();
+    processPendingLeave();
     renderIfNeeded();
 }
 
 void EmulatorCore::lock()
 {
     if (!locked_) {
-        pending_lock_ = true;
+        pending_leave_ = Leave::Lock;
     }
 }
 
-void EmulatorCore::processPendingLock()
+void EmulatorCore::closePlugin()
 {
-    if (!pending_lock_) {
+    if (!locked_ && !closed_) {
+        pending_leave_ = Leave::Close;
+    }
+}
+
+void EmulatorCore::pluginLeft()
+{
+    if (!locked_ && !closed_) {
+        lock();
+    }
+}
+
+void EmulatorCore::processPendingLeave()
+{
+    const Leave leave = pending_leave_;
+    pending_leave_ = Leave::None;
+    if (leave == Leave::None || locked_ || (closed_ && leave == Leave::Close)) {
         return;
     }
-    pending_lock_ = false;
-    if (locked_) {
-        return;
-    }
-    locked_ = true;
-    LOG_I(TAG, "plugin left the foreground - fake lockscreen");
+    locked_ = leave == Leave::Lock;
+    closed_ = !locked_;
+    LOG_I(TAG, "plugin left the foreground - %s", locked_ ? "fake lockscreen" : "badge stays unlocked");
 
     auto& stack = cdc::ui::ViewStack::instance();
     while (stack.hasModal()) {
@@ -537,40 +655,151 @@ void EmulatorCore::processPendingLock()
         }
     }
 
-    cdc::core::ModuleRegistry::instance().dispatchLock();
-    cdc::core::EventBus::instance().process();
+    if (locked_) {
+        cdc::plugin_manager::emulatorCloseUiForLock();
+        cdc::core::ModuleRegistry::instance().dispatchLock();
+        cdc::core::EventBus::instance().process();
+    }
     if (lockscreen_) {
-        lockscreen_->markDirty();
+        lockscreen_->setClosed(closed_);
     }
     renderIfNeeded(true);
 }
 
 void EmulatorCore::unlock()
 {
-    if (!locked_) {
+    if (locked_) {
+        locked_ = false;
+        LOG_I(TAG, "unlocking - back into the plugin");
+        cdc::core::ModuleRegistry::instance().dispatchUnlock();
+        cdc::core::EventBus::instance().process();
+    } else if (!closed_) {
         return;
     }
-    locked_ = false;
-    LOG_I(TAG, "unlocking - back into the plugin");
+    (void)openPlugin();
+}
 
-    cdc::core::ModuleRegistry::instance().dispatchUnlock();
-    cdc::core::EventBus::instance().process();
-
-    int32_t rc = 0;
+bool EmulatorCore::openPlugin()
+{
+    closed_ = false;
     if (residency_ == Residency::Unloaded) {
         // Full reload, exactly like starting the plugin on the badge again.
         if (!instantiatePlugin() || !start()) {
-            LOG_E(TAG, "reload after unlock failed");
+            LOG_E(TAG, "reload of the plugin failed");
+            closed_ = true;
+            if (lockscreen_) {
+                lockscreen_->setClosed(true);
+            }
+            return false;
         }
-        return;
+        return true;
     }
     residency_ = Residency::Foreground;
     (void)cdc::plugin_manager::PluginManager::instance().startPlugin(plugin_id_);
+    int32_t rc = 0;
     if (plugin_ && (!plugin_->callI("plugin_on_enter", {}, &rc) || rc != 0)) {
-        LOG_E(TAG, "plugin_on_enter after unlock failed (rc=%d)", (int)rc);
+        LOG_E(TAG, "plugin_on_enter failed (rc=%d)", (int)rc);
     }
     entered_ = true;
     renderIfNeeded(true);
+    return true;
+}
+
+bool EmulatorCore::feedDevice(const std::string& spec)
+{
+    const size_t colon = spec.find(':');
+    const std::string kind = spec.substr(0, colon);
+    const std::string value = colon == std::string::npos ? "" : spec.substr(colon + 1);
+
+    if (kind == "pin") {
+        const size_t eq = value.find('=');
+        const std::string level = eq == std::string::npos ? "" : value.substr(eq + 1);
+        const bool valid = level == "0" || level == "1" || level == "z";
+        const PinDrive drive = level == "0" ? PinDrive::Low : level == "1" ? PinDrive::High : PinDrive::None;
+        char* end = nullptr;
+        const long pin = strtol(value.c_str(), &end, 10);
+        if (!valid || end != value.c_str() + eq || eq == 0 || !gpioDrive(static_cast<int>(pin), drive)) {
+            LOG_E(TAG, "pin: expected <gpio>=<0|1|z>, got '%s'", value.c_str());
+            return false;
+        }
+        advance(kTickIntervalMs);
+        return true;
+    }
+
+    if (kind == "wait") {
+        const long ms = strtol(value.c_str(), nullptr, 10);
+        if (ms <= 0) {
+            LOG_E(TAG, "wait: expected milliseconds, got '%s'", value.c_str());
+            return false;
+        }
+        advance(ms);
+        return true;
+    }
+
+    std::string bytes;
+    if (kind == "scan") {
+        if (scannerScan(value)) {
+            finishUartInput();
+            return true;
+        }
+        const auto& trigger = manifest_->manifest.capabilities.uart_trigger;
+        if (!trigger) {
+            LOG_E(TAG, "scan: the plugin has no uart_trigger and no scanner is connected (--scanner)");
+            return false;
+        }
+        bytes = {static_cast<char>(trigger->heads.front()),
+                 static_cast<char>((value.size() >> 8) & 0xFF), static_cast<char>(value.size() & 0xFF)};
+        bytes += value;
+    } else if (kind == "uart") {
+        if (!hexToBytes(value, bytes)) {
+            LOG_E(TAG, "uart: expected hex bytes, got '%s'", value.c_str());
+            return false;
+        }
+    } else {
+        LOG_E(TAG, "unknown device input '%s'", kind.c_str());
+        return false;
+    }
+    uartSend(bytes);
+    finishUartInput();
+    return true;
+}
+
+void EmulatorCore::settleTriggers()
+{
+    advance(0);  // the transition
+    advance(kTriggerSettleTicks * kTickIntervalMs);
+}
+
+void EmulatorCore::finishUartInput()
+{
+    while (uartLineBusy()) {
+        advance(kTickIntervalMs);
+    }
+    // The tick that sees the last bytes, and one for the plugin's reaction.
+    advance(2 * kTickIntervalMs);
+}
+
+void EmulatorCore::setSpeech(bool on)
+{
+    speech_ = on;
+    cdc::ui::A11yAnnouncer::instance().setEnabled(on);
+    renderIfNeeded();
+}
+
+void EmulatorCore::printSpeech()
+{
+    if (!speech_) {
+        return;
+    }
+    static char text[cdc::ui::A11yAnnouncer::TEXT_CAP];
+    if (cdc::ui::A11yAnnouncer::instance().take(text, sizeof(text)) == 0) {
+        return;
+    }
+    std::istringstream lines(text);
+    for (std::string line; std::getline(lines, line);) {
+        std::fprintf(options_.console_out, "%s%s\n", kSpeechLinePrefix, line.c_str());
+    }
+    std::fflush(options_.console_out);
 }
 
 bool EmulatorCore::injectEvent(const std::string& spec)
@@ -638,7 +867,7 @@ void EmulatorCore::sendCmd(const std::string& payload)
     formatCmdStatus(result, reply.truncated(), status, sizeof(status));
     std::fprintf(out, "%s\n", status);
     std::fflush(out);
-    processPendingLock();
+    processPendingLeave();
     renderIfNeeded();
 }
 
@@ -647,6 +876,7 @@ void EmulatorCore::tickOnce(uint64_t uptimeMs)
     auto& manager = cdc::plugin_manager::PluginManager::instance();
     manager.dispatchTick(uptimeMs);
     manager.processMainTask();
+    cdc::ui::triggerAlertProcess();
     cdc::ui::AlarmService::instance().poll(static_cast<uint32_t>(uptimeMs));
     cdc::ui::ViewStack::instance().dispatchTick(static_cast<uint32_t>(uptimeMs));
 }
@@ -676,7 +906,7 @@ void EmulatorCore::advance(int64_t ms)
                 stack.checkInactivity(static_cast<uint32_t>(now));
             }
             cdc::core::EventBus::instance().process();
-            processPendingLock();
+            processPendingLeave();
             // A frame sequence steps only after its current frame was drawn,
             // so every tick renders while one plays.
             if (cdc::ui::FrameSequencer::anyRunning()) {
@@ -684,7 +914,7 @@ void EmulatorCore::advance(int64_t ms)
             }
         }
     }
-    processPendingLock();
+    processPendingLeave();
     renderIfNeeded();
     // Deliver a frame that was coalesced during the emulated panel-busy
     // window (realtime refresh mode; no-op otherwise).
@@ -727,8 +957,14 @@ int EmulatorCore::runScripted()
                 (void)injectEvent(token.substr(1));
             } else if (token == "L") {
                 lock();  // not a badge key: scripted fake-lockscreen entry
+                settleTriggers();
             } else if (token == "U") {
                 unlock();
+            } else if (token == "C") {
+                closePlugin();
+                settleTriggers();
+            } else if (isDeviceInput(token)) {
+                (void)feedDevice(token);
             } else {
                 const bool longPress = token.size() > 1 && token[1] == '!';
                 injectKey(token[0], longPress);
@@ -772,7 +1008,7 @@ int EmulatorCore::serveWallclock(int64_t seconds)
         vclock.advanceMs(kTickIntervalMs);
         tickOnce(static_cast<uint64_t>(vclock.nowMs()));
         cdc::core::EventBus::instance().process();
-        processPendingLock();
+        processPendingLeave();
         std::this_thread::sleep_for(std::chrono::milliseconds(kTickIntervalMs));
     }
     return 0;

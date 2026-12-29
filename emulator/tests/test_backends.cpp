@@ -2,7 +2,8 @@
  * \file test_backends.cpp
  * \brief Host backend unit tests (T032): NVS round-trip + persistence, and
  *        the software secure element - keygen, externally verified P-256 /
- *        Ed25519 signatures (SC-004) and RMemHeader round-trips (FR-020).
+ *        Ed25519 signatures (SC-004) and RMemHeader round-trips (FR-020), and
+ *        the plugin UART with the simulated QR scanner.
  *
  * Plain asserts + exit codes keep the harness dependency-free; CTest counts
  * a non-zero exit as failure.
@@ -15,13 +16,13 @@
 #include <string>
 
 #include "backends/HostSecureElement.h"
+#include "backends/HostUart.h"
 
-#include "mbedtls/ecdsa.h"
-#include "mbedtls/ecp.h"
-#include "mbedtls/sha256.h"
+#include "psa/crypto.h"
 #include "monocypher-ed25519.h"
 
 extern "C" {
+#include "driver/uart.h"
 #include "esp_err.h"
 #include "nvs.h"
 }
@@ -105,24 +106,16 @@ void testSecureElementP256(const std::string& dir)
 
     // External verification (SC-004): rebuild the public point and verify
     // R||S over SHA-256(msg) with mbedTLS acting as the third party.
-    uint8_t hash[32];
-    mbedtls_sha256(msg, sizeof(msg), hash, 0);
-    mbedtls_ecp_group grp;
-    mbedtls_ecp_point Q;
-    mbedtls_mpi       r, s;
-    mbedtls_ecp_group_init(&grp);
-    mbedtls_ecp_point_init(&Q);
-    mbedtls_mpi_init(&r);
-    mbedtls_mpi_init(&s);
-    CHECK(mbedtls_ecp_group_load(&grp, MBEDTLS_ECP_DP_SECP256R1) == 0);
-    CHECK(mbedtls_ecp_point_read_binary(&grp, &Q, pub, sizeof(pub)) == 0);
-    CHECK(mbedtls_mpi_read_binary(&r, sig, 32) == 0);
-    CHECK(mbedtls_mpi_read_binary(&s, sig + 32, 32) == 0);
-    CHECK(mbedtls_ecdsa_verify(&grp, hash, sizeof(hash), &Q, &r, &s) == 0);
-    mbedtls_mpi_free(&s);
-    mbedtls_mpi_free(&r);
-    mbedtls_ecp_point_free(&Q);
-    mbedtls_ecp_group_free(&grp);
+    psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
+    psa_set_key_type(&attributes, PSA_KEY_TYPE_ECC_PUBLIC_KEY(PSA_ECC_FAMILY_SECP_R1));
+    psa_set_key_usage_flags(&attributes, PSA_KEY_USAGE_VERIFY_MESSAGE);
+    psa_set_key_algorithm(&attributes, PSA_ALG_ECDSA(PSA_ALG_SHA_256));
+    psa_key_id_t key = PSA_KEY_ID_NULL;
+    CHECK(psa_crypto_init() == PSA_SUCCESS);
+    CHECK(psa_import_key(&attributes, pub, sizeof(pub), &key) == PSA_SUCCESS);
+    CHECK(psa_verify_message(key, PSA_ALG_ECDSA(PSA_ALG_SHA_256), msg, sizeof(msg), sig,
+                             sizeof(sig)) == PSA_SUCCESS);
+    CHECK(psa_destroy_key(key) == PSA_SUCCESS);
 
     CHECK(se.eccDelete(0) == SeResult::OK);
     CHECK(!se.eccSlotUsed(0));
@@ -225,6 +218,38 @@ void testHandEditedJson(const std::string& dir)
     nvs_close(handle);
 }
 
+/// The plugin UART and the scanner behind it: a register write is answered, and
+/// scans carry the length header once the output register asks for it.
+void testScanner()
+{
+    constexpr int kRx = 3;
+    constexpr int kBufferBytes = 1024;
+    uart_config_t cfg = {};
+    cfg.baud_rate = 9600;
+    CHECK(uart_driver_install(UART_NUM_1, kBufferBytes, 0, 0, nullptr, 0) == ESP_OK);
+    CHECK(uart_param_config(UART_NUM_1, &cfg) == ESP_OK);
+    CHECK(uart_set_pin(UART_NUM_1, 2, kRx, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE) == ESP_OK);
+
+    auto received = [] {
+        char buf[64];
+        const int n = uart_read_bytes(UART_NUM_1, buf, sizeof(buf), pdMS_TO_TICKS(100));
+        return std::string(buf, n > 0 ? static_cast<size_t>(n) : 0);
+    };
+    CHECK(!emu::scannerScan("lost"));
+    emu::scannerConnect();
+    CHECK(emu::scannerScan("hi"));
+    CHECK(received() == "hi\r");
+
+    // Write 0x80 to register 0x0060; command and reply CRCs of the GM60 manual's format.
+    const char write[] = {0x7E, 0x00, 0x08, 0x01, 0x00, 0x60, static_cast<char>(0x80),
+                          static_cast<char>(0xEE), 0x3B};
+    CHECK(uart_tx_chars(UART_NUM_1, write, sizeof(write)) == sizeof(write));
+    CHECK(received() == std::string("\x02\x00\x00\x01\x00\x33\x31", 7));
+    CHECK(emu::scannerScan("hi"));
+    CHECK(received() == std::string("\x03\x00\x02hi", 5));
+    CHECK(uart_driver_delete(UART_NUM_1) == ESP_OK);
+}
+
 }  // namespace
 
 int main()
@@ -238,6 +263,7 @@ int main()
     testSecureElementP256(dir);
     testSecureElementEd25519(dir);
     testRmemHeaderRoundTrip(dir);
+    testScanner();
 
     std::filesystem::remove_all(dir);
     if (g_failures) {

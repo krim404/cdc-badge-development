@@ -23,10 +23,7 @@
 #include "JsonStore.h"
 #include "cJSON.h"
 
-#include "mbedtls/ecdsa.h"
-#include "mbedtls/ecp.h"
-#include "mbedtls/sha256.h"
-#include "monocypher-ed25519.h"
+#include "cdc_core/Crypto.h"
 
 extern "C" {
 #include "esp_random.h"
@@ -43,11 +40,10 @@ constexpr uint8_t kCurveP256 = 1;
 constexpr uint8_t kCurveEd25519 = 0;
 constexpr size_t  kPrivKeyLen = 32;
 
-int hostRng(void* ctx, unsigned char* out, size_t len)
+bool hostRandom(uint8_t* out, size_t len)
 {
-    (void)ctx;
     esp_fill_random(out, len);
-    return 0;
+    return true;
 }
 
 constexpr uint8_t kRmemMagic = 0xCD;
@@ -182,31 +178,6 @@ bool saveRmemRecord(const std::string& path, uint8_t moduleId, const char* name,
     return ok;
 }
 
-/// Derive the P-256 public key (65-byte uncompressed) from a stored private key.
-bool p256PublicKey(const uint8_t priv[kPrivKeyLen], uint8_t out[65])
-{
-    mbedtls_ecp_group grp;
-    mbedtls_mpi       d;
-    mbedtls_ecp_point Q;
-    mbedtls_ecp_group_init(&grp);
-    mbedtls_mpi_init(&d);
-    mbedtls_ecp_point_init(&Q);
-
-    bool ok = mbedtls_ecp_group_load(&grp, MBEDTLS_ECP_DP_SECP256R1) == 0 &&
-              mbedtls_mpi_read_binary(&d, priv, kPrivKeyLen) == 0 &&
-              mbedtls_ecp_mul(&grp, &Q, &d, &grp.G, hostRng, nullptr) == 0;
-    if (ok) {
-        size_t olen = 0;
-        ok = mbedtls_ecp_point_write_binary(&grp, &Q, MBEDTLS_ECP_PF_UNCOMPRESSED,
-                                            &olen, out, 65) == 0 &&
-             olen == 65;
-    }
-    mbedtls_ecp_point_free(&Q);
-    mbedtls_mpi_free(&d);
-    mbedtls_ecp_group_free(&grp);
-    return ok;
-}
-
 }  // namespace
 
 namespace emu {
@@ -256,21 +227,8 @@ SeResult HostSecureElement::eccGenerate(uint8_t slot, EccCurve curve)
     const uint8_t curveByte =
         (curve == EccCurve::ED25519) ? kCurveEd25519 : kCurveP256;
     if (curve == EccCurve::P256) {
-        // Generate a valid scalar via mbedTLS so d is guaranteed in range.
-        mbedtls_ecp_group grp;
-        mbedtls_mpi       d;
-        mbedtls_ecp_point Q;
-        mbedtls_ecp_group_init(&grp);
-        mbedtls_mpi_init(&d);
-        mbedtls_ecp_point_init(&Q);
-        const bool ok =
-            mbedtls_ecp_group_load(&grp, MBEDTLS_ECP_DP_SECP256R1) == 0 &&
-            mbedtls_ecp_gen_keypair(&grp, &d, &Q, hostRng, nullptr) == 0 &&
-            mbedtls_mpi_write_binary(&d, priv, kPrivKeyLen) == 0;
-        mbedtls_ecp_point_free(&Q);
-        mbedtls_mpi_free(&d);
-        mbedtls_ecp_group_free(&grp);
-        if (!ok) {
+        uint8_t pub[cdc::crypto::P256_POINT_LEN];
+        if (!cdc::crypto::p256Generate(hostRandom, priv, pub)) {
             return SeResult::ERROR;
         }
     } else {
@@ -303,16 +261,16 @@ SeResult HostSecureElement::eccGetPublicKey(uint8_t slot, uint8_t* pubKey,
         return SeResult::SLOT_EMPTY;
     }
     if (curveByte == kCurveP256) {
-        if (!p256PublicKey(priv, pubKey)) {
+        if (!cdc::crypto::p256PublicKey(priv, pubKey)) {
             return SeResult::ERROR;
         }
         if (curve) {
             *curve = EccCurve::P256;
         }
     } else {
-        uint8_t secret[64];
-        crypto_ed25519_key_pair(secret, pubKey, priv);  // wipes the seed copy
-        crypto_wipe(secret, sizeof(secret));
+        if (!cdc::crypto::ed25519PublicKey(priv, pubKey)) {
+            return SeResult::ERROR;
+        }
         if (curve) {
             *curve = EccCurve::ED25519;
         }
@@ -346,8 +304,10 @@ SeResult HostSecureElement::ecdsaSign(uint8_t slot, const uint8_t* msg,
         return SeResult::INVALID_PARAM;
     }
     // The interface contract: hash internally, emit raw R||S (64 bytes).
-    uint8_t hash[32];
-    mbedtls_sha256(msg, msgLen, hash, 0);
+    uint8_t hash[cdc::crypto::SHA256_LEN];
+    if (!cdc::crypto::sha256(msg, msgLen, hash)) {
+        return SeResult::ERROR;
+    }
     return ecdsaSignDigest(slot, hash, sig, sigLen);
 }
 
@@ -366,27 +326,7 @@ SeResult HostSecureElement::ecdsaSignDigest(uint8_t slot, const uint8_t digest[3
         return SeResult::INVALID_PARAM;
     }
 
-    mbedtls_ecp_group grp;
-    mbedtls_mpi       d, r, s;
-    mbedtls_ecp_group_init(&grp);
-    mbedtls_mpi_init(&d);
-    mbedtls_mpi_init(&r);
-    mbedtls_mpi_init(&s);
-
-    const bool ok =
-        mbedtls_ecp_group_load(&grp, MBEDTLS_ECP_DP_SECP256R1) == 0 &&
-        mbedtls_mpi_read_binary(&d, priv, kPrivKeyLen) == 0 &&
-        mbedtls_ecdsa_sign(&grp, &r, &s, &d, digest, 32, hostRng,
-                           nullptr) == 0 &&
-        mbedtls_mpi_write_binary(&r, sig, 32) == 0 &&
-        mbedtls_mpi_write_binary(&s, sig + 32, 32) == 0;
-
-    mbedtls_mpi_free(&s);
-    mbedtls_mpi_free(&r);
-    mbedtls_mpi_free(&d);
-    mbedtls_ecp_group_free(&grp);
-
-    if (!ok) {
+    if (!cdc::crypto::p256Sign(priv, digest, sig)) {
         return SeResult::ERROR;
     }
     if (sigLen) {
@@ -409,12 +349,7 @@ SeResult HostSecureElement::eddsaSign(uint8_t slot, const uint8_t* msg,
     if (curveByte != kCurveEd25519) {
         return SeResult::INVALID_PARAM;
     }
-    uint8_t secret[64];
-    uint8_t pub[32];
-    crypto_ed25519_key_pair(secret, pub, priv);
-    crypto_ed25519_sign(sig, secret, msg, msgLen);
-    crypto_wipe(secret, sizeof(secret));
-    return SeResult::OK;
+    return cdc::crypto::ed25519Sign(priv, msg, msgLen, sig) ? SeResult::OK : SeResult::ERROR;
 }
 
 SeResult HostSecureElement::rmemRead(uint16_t slot, uint8_t* data,

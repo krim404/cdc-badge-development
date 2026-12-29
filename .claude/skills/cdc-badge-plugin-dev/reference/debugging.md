@@ -44,7 +44,8 @@ Over serial you can also send `PLUGIN INFO <id>` (caps, api level, memory) and
 `PLUGIN DEBUG` (toggle extra plugin debug logging). Common **load rejections**
 (shown on flash / in the log):
 
-- `host_api_level_min` higher than the firmware → lower it or update the submodule.
+- "plugin needs host API 0.9.4, firmware provides ..." → update the badge firmware: the
+  build embeds the level of the vendored SDK, so lowering `host_api_level_min` does not help.
 - invalid manifest → check `meta.json` against `vendor/cdc-badge-plugins/docs/manifest_schema.md`.
 - plugin too large → shrink the wasm / `linear_memory_kb`; "module starts with
   1088 KB linear memory" means the 32 KiB stack setting of `.cargo/config.toml`
@@ -53,7 +54,7 @@ Over serial you can also send `PLUGIN INFO <id>` (caps, api level, memory) and
 ## Emulator (no badge)
 
 `python3 tools/badge.py emulate <name>` runs the plugin against the firmware's
-own host API bodies (level 0.9), WAMR and drawing stack; frames are
+own host API bodies (level 0.9.4), WAMR and drawing stack; frames are
 pixel-identical to the e-paper. `--headless --keys 1,2,Y,N! --frames out/`
 scripts a run (`N!` = long N, cancels the top modal or view), `--cmd "<args>"`
 runs `PLUGIN CMD` and prints the `| ` reply lines and the status line, and the
@@ -68,8 +69,15 @@ terminal of an interactive run is a serial-like console (`help`).
   the frontlight blinking is a log line, and so is the feedback toast of a
   secure-element key operation (`Feedback: service=.. op=.. result=..`).
 - GPIO/PWM/ADC/I2C/SAO: firmware capability and pin checks over virtual pins
-  (output changes are logged, inputs read their pull level, ADC reads 0, the
-  I2C bus is empty, no SAO).
+  (output changes are logged, inputs read the level of `pin <gpio> <0|1|z>` or
+  their pull level, ADC reads 0, the I2C bus and the SPI bus have no device, no SAO).
+- UART and triggers: `scan <text>` and `uart-in <hex>` feed the RX pin, `--scanner`
+  connects a simulated GM6x QR scanner; `C` or `close` closes the plugin and `L` or
+  `lock` locks the badge, so a frame or a pin edge can start it
+  (`--keys "C,scan:hello"`, `--keys "L,scan:hello,wait:1000,Y"`).
+- Speech output: `--speech` prints what the badge says about each view.
+- `key_access` asks on the emulator screen; the badge PIN is `123456`, and there is
+  no SSH key.
 - Stubbed (`HOST_ERR_NOT_SUPPORTED`, logged): Bluetooth, pixel strip, USB CDC.
   Badge-to-badge messages are JSON files under `<data>/msg/out/`.
 - The secure element is a plaintext software mock: never treat it as secure.
@@ -89,6 +97,7 @@ Host calls return `int` (`host_api.h`); the Rust SDK maps them to `Error`:
 | `HOST_ERR_BUSY` | -7 | resource/pin/port in use (or a pin held by another plugin) |
 | `HOST_ERR_NOT_SUPPORTED` | -8 | not available |
 | `HOST_ERR_RMEM_FULL` | -9 | secure-memory pool exhausted |
+| `HOST_ERR_COOLDOWN` | -10 | a `key_access` request ended without success: wait 10 s |
 
 Don't `unwrap()` host calls - handle the `Result`.
 

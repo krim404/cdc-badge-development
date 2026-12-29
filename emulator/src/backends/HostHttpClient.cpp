@@ -31,10 +31,9 @@
 #include "HostNet.h"
 #include "cdc_log.h"
 
-#include "mbedtls/ctr_drbg.h"
-#include "mbedtls/entropy.h"
 #include "mbedtls/net_sockets.h"
 #include "mbedtls/ssl.h"
+#include "psa/crypto.h"
 
 extern "C" {
 #include "esp_http_client.h"
@@ -110,18 +109,14 @@ public:
 
         mbedtls_ssl_init(&ssl_);
         mbedtls_ssl_config_init(&conf_);
-        mbedtls_entropy_init(&entropy_);
-        mbedtls_ctr_drbg_init(&drbg_);
         tls_ = true;
-        if (mbedtls_ctr_drbg_seed(&drbg_, mbedtls_entropy_func, &entropy_,
-                                  nullptr, 0) != 0 ||
+        if (psa_crypto_init() != PSA_SUCCESS ||
             mbedtls_ssl_config_defaults(&conf_, MBEDTLS_SSL_IS_CLIENT,
                                         MBEDTLS_SSL_TRANSPORT_STREAM,
                                         MBEDTLS_SSL_PRESET_DEFAULT) != 0) {
             return false;
         }
         mbedtls_ssl_conf_authmode(&conf_, MBEDTLS_SSL_VERIFY_NONE);
-        mbedtls_ssl_conf_rng(&conf_, mbedtls_ctr_drbg_random, &drbg_);
         mbedtls_ssl_conf_read_timeout(&conf_, timeout_ms_);
         if (mbedtls_ssl_setup(&ssl_, &conf_) != 0 ||
             mbedtls_ssl_set_hostname(&ssl_, url.host.c_str()) != 0) {
@@ -173,7 +168,9 @@ public:
         for (;;) {
             int rc = tls_ ? mbedtls_ssl_read(&ssl_, buf, len)
                           : mbedtls_net_recv_timeout(&net_, buf, len, timeout_ms_);
-            if (rc == MBEDTLS_ERR_SSL_WANT_READ || rc == MBEDTLS_ERR_SSL_WANT_WRITE) {
+            // A TLS 1.3 server sends session tickets between the data.
+            if (rc == MBEDTLS_ERR_SSL_WANT_READ || rc == MBEDTLS_ERR_SSL_WANT_WRITE ||
+                rc == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) {
                 continue;
             }
             if (rc == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) {
@@ -189,8 +186,6 @@ public:
             mbedtls_ssl_close_notify(&ssl_);
             mbedtls_ssl_free(&ssl_);
             mbedtls_ssl_config_free(&conf_);
-            mbedtls_ctr_drbg_free(&drbg_);
-            mbedtls_entropy_free(&entropy_);
             tls_ = false;
         }
         if (connected_) {
@@ -200,14 +195,12 @@ public:
     }
 
 private:
-    mbedtls_net_context      net_;
-    mbedtls_ssl_context      ssl_;
-    mbedtls_ssl_config       conf_;
-    mbedtls_entropy_context  entropy_;
-    mbedtls_ctr_drbg_context drbg_;
-    bool                     tls_ = false;
-    bool                     connected_ = false;
-    uint32_t                 timeout_ms_ = 0;
+    mbedtls_net_context net_;
+    mbedtls_ssl_context ssl_;
+    mbedtls_ssl_config  conf_;
+    bool                tls_ = false;
+    bool                connected_ = false;
+    uint32_t            timeout_ms_ = 0;
 };
 
 }  // namespace

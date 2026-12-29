@@ -1,12 +1,15 @@
 /**
- * \file driver/spi_master.h (host shim) - types only; the EpdSpi transport is
- * replaced by EpdSpiStub.cpp, so no SPI function is ever executed.
+ * \file driver/spi_master.h (host shim) - an SPI bus without a device, for the
+ * firmware's host_api_spi.cpp: transfers succeed and read the level of the
+ * undriven MISO pin. The EpdSpi transport is replaced by EpdSpiStub.cpp.
  */
 #pragma once
 
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
+#include "driver/gpio.h"
 #include "esp_err.h"
 
 #ifdef __cplusplus
@@ -21,6 +24,8 @@ typedef enum {
     SPI2_HOST = 1,
     SPI3_HOST = 2,
 } spi_host_device_t;
+
+#define SPI_DMA_CH_AUTO 3
 
 typedef struct {
     int mosi_io_num;
@@ -59,12 +64,25 @@ typedef struct spi_transaction_t {
     void*       rx_buffer;
 } spi_transaction_t;
 
+/* MISO pin of the bus this source file opened. */
+static int emu_spi_miso __attribute__((unused)) = -1;
+
 static inline esp_err_t spi_bus_initialize(spi_host_device_t host,
                                            const spi_bus_config_t* cfg, int dma)
 {
     (void)host;
-    (void)cfg;
+    emu_spi_miso = cfg->miso_io_num;
     (void)dma;
+    return ESP_OK;
+}
+static inline esp_err_t spi_bus_free(spi_host_device_t host)
+{
+    (void)host;
+    return ESP_OK;
+}
+static inline esp_err_t spi_bus_remove_device(spi_device_handle_t dev)
+{
+    (void)dev;
     return ESP_OK;
 }
 static inline esp_err_t spi_bus_add_device(spi_host_device_t host,
@@ -74,7 +92,7 @@ static inline esp_err_t spi_bus_add_device(spi_host_device_t host,
     (void)host;
     (void)cfg;
     if (out) {
-        *out = 0;
+        *out = out; /* any non-null handle */
     }
     return ESP_OK;
 }
@@ -82,7 +100,9 @@ static inline esp_err_t spi_device_transmit(spi_device_handle_t dev,
                                             spi_transaction_t* txn)
 {
     (void)dev;
-    (void)txn;
+    if (txn->rx_buffer) {
+        memset(txn->rx_buffer, gpio_get_level(emu_spi_miso) ? 0xFF : 0x00, txn->length / 8);
+    }
     return ESP_OK;
 }
 static inline esp_err_t spi_device_polling_transmit(spi_device_handle_t dev,

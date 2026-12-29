@@ -84,9 +84,16 @@ WifiHandlers& WifiHandlers::instance()
     return handlers;
 }
 
-bool WifiHandlers::acquire(uint32_t maxWaitMs)
+bool WifiHandlers::acquire(uint32_t maxWaitMs, bool mayShowUi)
 {
     (void)maxWaitMs;
+    (void)mayShowUi;
+    ++holdCount_;
+    return true;
+}
+
+bool WifiHandlers::acquireRadio()
+{
     ++holdCount_;
     return true;
 }

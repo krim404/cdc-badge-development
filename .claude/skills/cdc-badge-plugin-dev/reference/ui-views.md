@@ -26,6 +26,7 @@ background resident); view callbacks reach `plugin_on_action` on the next tick.
 | Free text / password entry (T9) | `push_t9_input` / `push_password` |
 | Pick a date / time-of-day | `push_date` / `push_time` |
 | Pick a colour | `push_color_picker` |
+| Pick a built-in icon | `push_icon_picker` |
 | Enter a numeric PIN (confirm gesture, value not returned) | `push_pin_entry` |
 | Draw your own layout / widgets | `canvas` (see `canvas.md`) |
 
@@ -89,6 +90,7 @@ ui::update_list_item(index: u16, label, item_id: u32, icon: u8);  // replace one
 ui::insert_list_item(index: u16, label, item_id: u32, icon: u8);  // shift later rows down
 ui::remove_list_item(index: u16);                                 // shift later rows up
 ui::set_list_empty(text);                                         // placeholder when empty
+describe::item_alt(index: u16, text);                             // speech text of the row icon
 ```
 
 ## Context menu (`ContextMenuBuilder`)
@@ -153,6 +155,14 @@ All three fire confirm (`user_data = 1`; read the packed integer with
 `ui::consume_input_int()`) or cancel (`user_data = 0`, nothing pending). The colour
 picker also delivers the packed RGB in `idx` on confirm.
 
+```rust
+ui::push_icon_picker(title, preselect: u16, action_id);   // idx = icon id on confirm
+ui::icon_id(name) -> Result<Option<u16>>;                 // "sun", "glyph:03"
+ui::set_count(count: u16);                                // bubble on the plugin's favorite tile, 0 hides it
+```
+
+The icon ids are in the manifest docs; `canvas::draw_icon(x, y, id)` draws one.
+
 ## Reading input payloads
 
 ```rust
@@ -181,6 +191,26 @@ ui::acquire_exclusive()?;  ui::release_exclusive()?;   // claim/release the UI, 
 modal and resume when it returns. `wink` counts/periods are clamped host-side
 (count 1..10, period 50..1000 ms; 0 = host default).
 
+## Speech output (`describe.rs`)
+
+With speech output on, the badge describes every plugin view by itself: list
+entries, input values, info text, and the text drawn on a canvas. Amend it only
+where that is not enough.
+
+```rust
+describe::amend(|edit| {                                   // top view or modal of the plugin
+    edit.spell_shown(&code, "Code", 4, describe::Spell::Text)?;  // character by character, groups of 4
+    edit.alt("QR code")                                    // a graphic without text
+})?;
+describe::set_alt(Some("Game board"))?;                    // the alt text alone
+describe::announce("Game over")?;                          // an event, at most 160 bytes and once a second
+ui::ListBuilder::new("Inbox").item("Ada", 1, icon).alt("unread")  // row icon
+```
+
+`edit.replace(part, text)`, `edit.remove(part)` and `edit.get(part)` work on
+`Part::Title`, `Value`, `Text`, `Line(n)`, `Alt` and `Keys`. Secrets go out only
+spelled. Check the result with `badge emulate <name> --speech`.
+
 ## Action-callback contract (`plugin_on_action(action_id, idx, user_data)`)
 
 The single most error-prone area. What each view puts in `idx` vs `user_data`:
@@ -194,6 +224,7 @@ The single most error-prone area. What each view puts in `idx` vs `user_data`:
 | `SliderBuilder::on_save` | `user_data = 1` | `user_data = 0` | `consume_input_int` |
 | `push_date` / `push_time` | `user_data = 1` | `user_data = 0` | `consume_input_int` (packed) |
 | `push_color_picker` | `user_data = 1`, `idx` = `0xRRGGBB` | `user_data = 0` | `consume_input_int` |
+| `push_icon_picker` | `user_data = 1`, `idx` = icon id | `user_data = 0` | `consume_input_int` |
 | `push_t9_input` / `push_password` | `user_data = 1`, `idx` = length | `user_data = 0` | `consume_input_text` |
 | `push_pin_entry` | `user_data = 1`, `idx` = length | `user_data = 0` | (no value) |
 | canvas key / widget | see `canvas.md` | | |

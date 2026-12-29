@@ -22,6 +22,7 @@ the pinned `vendor/` sources when they disagree.
 | `sysinfo` | `sysinfo` | none | free RAM/PSRAM, version |
 | `crypto` | `crypto` | none | hashing, AES helpers |
 | `secure_element` | `secure_element` | named `ecc` | TROPIC01 ECC operations |
+| `key_access` | `key_access` | `key_access` | SSH login signatures and own 2FA entries, each with the user's consent |
 | `http` (streamed) | `http` | `http` | `host_http_open/read/...` |
 | `socket` | `socket` | `socket` | TCP/UDP client |
 | `net` | `net` | `net_listen` | one inbound TCP listener for all plugins |
@@ -30,6 +31,7 @@ the pinned `vendor/` sources when they disagree.
 | `nvs` | `nvs` | none | per-plugin namespaced KV; isolated to `nvs_namespace` |
 | `vfat` | `fs` | `vfat` | sandboxed file storage |
 | `ui_views` | `ui` | none | toast/message/confirm/list/info; `ui::ListBuilder` |
+| `ui_desc` | `describe` | none | amend what speech output says about the plugin's view, announce events |
 | `ui_canvas` | `canvas` | none | pixel canvas view + key callback |
 | `canvas_anim`, `sprites` | `anim`, `sprite`, `canvas::frames_*` | none | tweens and sprites on canvas elements; firmware-paced frame sequences (`canvas.md`) |
 | `qr`, `image`, `surface` | `qr`, `image`, `surface` | none | QR encoding, PNG/JPEG decoding, offscreen 1-bpp surfaces |
@@ -44,6 +46,8 @@ the pinned `vendor/` sources when they disagree.
 | `vcard` | `vcard` | `vcard` | own and received vCard store |
 | `strings` | (host) | none | explicit display-string normalisation helpers |
 | `gpio` (GPIO/PWM/ADC/I2C/SAO) | `gpio`/`i2c`/`sao` | `gpio_pins`/`pwm_pins`/`adc_pins`/`i2c_bus` or `grove`/`sao` | bus 0 reserved |
+| `uart` | `uart` | `uart` | one UART on granted pins; `uart_trigger` starts the plugin by a frame |
+| `spi` | `spi` | `spi` | one SPI master bus on granted pins |
 | `pixel_strip` | `pixel_strip` | `pixel_strip` | addressable LED strip |
 | `lockscreen` | `lockscreen` | none | quick-action slot |
 
@@ -53,12 +57,12 @@ Signatures, per-call contracts and a snippet per family:
 
 | Area | Page |
 |------|------|
-| Host-rendered views (lists, sliders, menus, dialogs, pickers, icons, callback contract) | `ui-views.md` |
+| Host-rendered views (lists, sliders, menus, dialogs, pickers, icons, speech output, callback contract) | `ui-views.md` |
 | Plugin-drawn canvas + widgets | `canvas.md` |
 | `nvs`, `fs` (vFAT), `rmem` | `storage.md` |
 | `wifi`, `http`, `socket`, `ble`, `msg` | `connectivity.md` |
-| `gpio`/`pwm`/`adc`, `i2c`, `sao`, `pixel_strip`, low-level `display`, pin policy | `hardware.md` |
-| `crypto`, `secure_element` (ECC), `random` | `crypto.md` |
+| `gpio`/`pwm`/`adc`, `uart`, `spi`, triggers, `i2c`, `sao`, `pixel_strip`, low-level `display`, pin policy | `hardware.md` |
+| `crypto`, `secure_element` (ECC), `key_access`, `random` | `crypto.md` |
 | `time`, `power`, `event`, `i18n`, `keypad`, `cmd`, `sysinfo`, `usb`, `lockscreen`, `log`, `alarm` | `system.md` |
 
 Capability, behavioral flags and lifecycle: `capabilities-and-lifecycle.md`.

@@ -20,6 +20,9 @@ void vTaskDelay(TickType_t ticks);
 /** Current virtual-clock time in ticks (ms). */
 TickType_t xTaskGetTickCount(void);
 
+/** Handle of the one task the emulator runs. */
+TaskHandle_t xTaskGetCurrentTaskHandle(void);
+
 /* Task creation is not supported off-device: the emulator drives everything
  * from one loop. Returns pdFAIL and logs, so accidental use is visible. */
 BaseType_t xTaskCreate(TaskFunction_t fn, const char* name, uint32_t stack,

@@ -1,8 +1,8 @@
 # Crypto & security
 
-Three SDK families. **`crypto`** (software AEAD/hash/codecs) and **`random`** need
-no capability; **`secure_element`** needs a named `ecc` capability. Sources of
-truth: `vendor/cdc-badge-plugins/sdk/cdc-badge-plugin/src/{crypto,secure_element,random}.rs`
+Four SDK families. **`crypto`** (software AEAD/hash/codecs) and **`random`** need
+no capability; **`secure_element`** needs a named `ecc` capability and **`key_access`** its own. Sources of
+truth: `vendor/cdc-badge-plugins/sdk/cdc-badge-plugin/src/{crypto,secure_element,key_access,random}.rs`
 and the `host_*` C signatures in `host_api.h`. Open those for the exact bytes; the
 signatures below are the Rust wrappers. No example plugin exercises these families,
 so every snippet is illustrative.
@@ -89,6 +89,31 @@ let sig = se::ecdsa_sign("signing", &crypto::sha256(b"payload")?)?;  // [u8; 64]
 
 A denied call (name not in `capabilities.ecc`) returns `Error::NoCapability`; the
 plugin keeps running. See `capabilities-and-lifecycle.md`.
+
+## key_access (capability: `key_access`)
+
+Uses the badge's own secrets with the user's consent. A
+plugin can have an SSH publickey login signed with the badge's OpenPGP or FIDO2 key,
+and add 2FA entries and list, change and delete those it added. It never sees a
+secret, a code or a PIN.
+
+```rust
+key_access::list() -> Result<Vec<Key>>;                                // usable SSH public keys
+key_access::sign(key: &Key, msg: &[u8], action_id: u32) -> Result<()>; // only an SSH login request
+key_access::sign_result() -> Result<SignOutcome>;                      // take the signature once
+
+key_access::TotpEntry::from_otpauth(uri: &str) -> Result<TotpEntry>;
+key_access::totp_add(entry: &TotpEntry, action_id: u32) -> Result<()>;
+key_access::totp_list() -> Result<Vec<TotpInfo>>;
+key_access::totp_edit(id: u32, entry: &TotpEntry, action_id: u32) -> Result<()>;
+key_access::totp_delete(id: u32, action_id: u32) -> Result<()>;
+```
+
+A request is only queued: the firmware asks on its own screens for `Y` and, where
+the operation needs one, the PIN, then fires `plugin_on_action(action_id, 0, status)`
+(`key_access::Outcome::from_status`). Only the foreground plugin may ask, one
+request at a time. After any outcome but success the plugin waits 10 s
+(`Err(Cooldown)`). Real examples: `plugins/ssh`, `plugins/qr_totp`.
 
 ## random (no capability)
 

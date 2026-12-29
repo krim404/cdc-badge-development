@@ -35,6 +35,14 @@ typedef void* SemaphoreHandle_t;
 typedef void* QueueHandle_t;
 typedef void* TaskHandle_t;
 
+/* The emulator is single-threaded: a critical section needs no lock. */
+typedef int portMUX_TYPE;
+#define portMUX_INITIALIZER_UNLOCKED 0
+#define portENTER_CRITICAL(mux)      ((void)(mux))
+#define portEXIT_CRITICAL(mux)       ((void)(mux))
+#define portENTER_CRITICAL_ISR(mux)  ((void)(mux))
+#define portEXIT_CRITICAL_ISR(mux)   ((void)(mux))
+
 /* ISR helpers are meaningless on the host. */
 #define portYIELD_FROM_ISR(...) ((void)0)
 #define portEND_SWITCHING_ISR(...) ((void)0)

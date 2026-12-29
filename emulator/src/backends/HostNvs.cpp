@@ -461,6 +461,18 @@ esp_err_t nvs_erase_key(nvs_handle_t handle, const char* key)
     return ESP_OK;
 }
 
+esp_err_t nvs_get_stats(const char* part_name, nvs_stats_t* stats)
+{
+    (void)part_name;
+    if (!stats) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    // 71 pages (0x47000 bytes) of 126 entries, one of them kept free by NVS.
+    constexpr size_t kPartitionEntries = 70 * 126;
+    *stats = {0, kPartitionEntries, kPartitionEntries, kPartitionEntries, 0};
+    return ESP_OK;
+}
+
 esp_err_t nvs_get_used_entry_count(nvs_handle_t handle, size_t* used_entries)
 {
     // 32-byte NVS entries as ESP-IDF lays them out: a scalar takes one, a

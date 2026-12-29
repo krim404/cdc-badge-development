@@ -1,7 +1,7 @@
 /**
  * \file HostSecureElement.h
- * \brief Software secure element: real crypto (mbedTLS P-256, Monocypher
- *        Ed25519), file-backed key + R-Memory storage.
+ * \brief Software secure element: real crypto (the firmware's cdc::crypto),
+ *        file-backed key + R-Memory storage.
  *
  * *** DEV-ONLY - NOT SECURE ***
  * Key material and R-Memory records are stored as plaintext files under

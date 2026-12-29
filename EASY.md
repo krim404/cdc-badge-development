@@ -110,6 +110,9 @@ The terminal you started it from is a **command console** at the same time
 | `key 5` / `keys 1,2,Y` | press keys from the console |
 | `cmd <text>` | send a command to the plugin (`plugin_on_cmd`) and show its reply lines (`\| ...`) and `OK` / `ERR ...`, like the badge's `PLUGIN CMD` |
 | `event battery_low` | fire a system event the plugin can react to |
+| `scan hello` | act as a QR scanner on the badge's UART that reads this text |
+| `pin 2 0` | pull GPIO 2 low, like a pressed button (`pin 2 z` lets go) |
+| `speech on` | print what the badge's speech output says about each screen |
 | `screenshot shot.png` | save the current screen as an image |
 | `quit` | leave |
 
@@ -122,7 +125,7 @@ $ python3 tools/badge.py emulate starter --headless --keys 1,2,Y --frames out/
 
 Alarms a plugin sets ring on the emulator screen (stop with Y). Bluetooth,
 LED strips and USB serial are not emulated; GPIO pins are virtual, so their
-writes show up as log lines. The full option list (snapshot testing, fake
+writes show up as log lines and the `pin` command drives their inputs. The full option list (snapshot testing, fake
 network offline mode, forcing prerequisite failures) and what is emulated is
 in [`emulator/README.md`](./emulator/README.md).
 

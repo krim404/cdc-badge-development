@@ -50,6 +50,7 @@ public:
     bool isBatteryPresent() const override { return true; }
     void setChargingEnabled(bool enabled) override { (void)enabled; }
     void enterShipMode() override {}
+    bool disconnectBattery() override { return false; }
     void setPreShipModeCallback(cdc::hal::IPowerManager::PreShipModeCallback cb) override
     { (void)cb; }
     void update() override {}

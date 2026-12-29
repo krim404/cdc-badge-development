@@ -46,9 +46,11 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - name: Allow long submodule paths (Windows)
+      - name: Allow long submodule paths and keep LF line ends for the patches (Windows)
         if: runner.os == 'Windows'
-        run: git config --global core.longpaths true
+        run: |
+          git config --global core.longpaths true
+          git config --global core.autocrlf false
 
       - uses: actions/checkout@v7
         with:

@@ -46,6 +46,17 @@ esp_err_t nvs_set_blob(nvs_handle_t handle, const char* key, const void* value,
 
 esp_err_t nvs_erase_key(nvs_handle_t handle, const char* key);
 esp_err_t nvs_erase_all(nvs_handle_t handle);
+
+typedef struct {
+    size_t used_entries;
+    size_t free_entries;
+    size_t available_entries;
+    size_t total_entries;
+    size_t namespace_count;
+} nvs_stats_t;
+
+/* The file store does not fill up: always reports room for every write. */
+esp_err_t nvs_get_stats(const char* part_name, nvs_stats_t* stats);
 esp_err_t nvs_get_used_entry_count(nvs_handle_t handle, size_t* used_entries);
 
 /* --- Entry iteration (subset of the ESP-IDF 5.x iterator API) ----------- */

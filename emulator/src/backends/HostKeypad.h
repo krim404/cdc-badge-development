@@ -60,6 +60,10 @@ public:
     {
         (void)callback;  // the emulator has no lock screen to panic into
     }
+    /// The fake lockscreen has no key lock.
+    void setKeyLockArmed(bool armed) override { (void)armed; }
+    bool isKeyLocked() const override { return false; }
+    bool isKeyUnlockHeld() const override { return false; }
     void prepareForSleep() override {}
     void recoverFromSleep() override {}
     void clearBuffer() override;

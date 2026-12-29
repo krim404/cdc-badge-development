@@ -33,7 +33,9 @@ struct EmulatorOptions {
     std::string frames_dir;    ///< write a PNG per committed frame
     std::string snapshot_dir;  ///< regression compare mode (FR-026)
     std::string keys;          ///< scripted keys "1,2,Y,N"; "5!" = long press,
-                               ///< "@name[:value]" publishes an EventBus event
+                               ///< "@name[:value]" publishes an EventBus event,
+                               ///< L/U/C lock, unlock, close the plugin,
+                               ///< "scan:", "uart:", "pin:", "wait:" as feedDevice()
     std::string cmd;           ///< plugin command channel payload (plugin_on_cmd)
     FILE*       console_out = stdout;  ///< console stream: `PLUGIN CMD` replies
     std::string msg_in;        ///< inject this packet file after plugin_on_enter
@@ -45,6 +47,8 @@ struct EmulatorOptions {
     int64_t     serve_seconds = -1;///< run in REAL time for this long (network servers)
     bool        sim_light_sleep = false; ///< pulse a light-sleep cycle during serve
     bool        sim_deep_sleep = false;  ///< reboot (unload+reload) during serve
+    bool        scanner = false;         ///< connect the GM6x scanner simulation to the plugin UART
+    bool        speech = false;          ///< print the speech output on the console stream
 };
 
 class EmulatorCore {
@@ -124,12 +128,46 @@ public:
     /// plugin - re-enter for background residents, full reload otherwise.
     void unlock();
 
+    /// Leave the plugin on the unlocked badge: residency as for lock(), but the
+    /// badge stays awake and unlocked. Deferred like lock(). Y, unlock() or a
+    /// trigger event opens the plugin again.
+    void closePlugin();
+
+    /// The plugin's last view was popped off the root view: lock, unless a
+    /// transition caused it.
+    void pluginLeft();
+
     bool isLocked() const { return locked_; }
+
+    /// Input of a device outside the badge: "scan:<text>" (a frame of the
+    /// scanner, or framed for the plugin's uart_trigger), "uart:<hex>" (raw
+    /// bytes on the RX line), "pin:<gpio>=<0|1|z>" (level of a pin, z leaves it
+    /// to its pull) or "wait:<ms>". Runs the clock until the bytes have arrived.
+    /// \return false with a logged reason for input that cannot be fed.
+    bool feedDevice(const std::string& spec);
+
+    /// True when a script token is input for feedDevice().
+    static bool isDeviceInput(const std::string& token)
+    {
+        return token.rfind("scan:", 0) == 0 || token.rfind("uart:", 0) == 0 ||
+               token.rfind("pin:", 0) == 0 || token.rfind("wait:", 0) == 0;
+    }
+
+    /// Prints the firmware's speech output as "> " lines on the console stream.
+    void setSpeech(bool on);
 
     const cdc::plugin_manager::PluginManifest& manifest() const;
 
 private:
     enum class Residency { Foreground, Background, Unloaded };
+    enum class Leave { None, Lock, Close };
+
+    /// Open the plugin on the unlocked badge: reload it, or re-enter a resident.
+    bool openPlugin();
+    void finishUartInput();
+    /// Completes lock() or closePlugin() and lets the triggers start to listen.
+    void settleTriggers();
+    void printSpeech();
 
     bool initRuntime();
     bool validateExports();
@@ -142,9 +180,9 @@ private:
     /// One firmware tick at `uptimeMs`: plugin actions and plugin_on_tick
     /// with the host API pumps, the main-task pump, alarms, view ticks.
     void tickOnce(uint64_t uptimeMs);
-    /// Run a pending lock() transition; must only be called when no plugin
-    /// WASM frame is on the stack.
-    void processPendingLock();
+    /// Run a pending lock() or closePlugin() transition; must only be called
+    /// when no plugin WASM frame is on the stack.
+    void processPendingLeave();
 
     EmulatorOptions                              options_;
     std::unique_ptr<cdc::plugin_manager::Plugin> plugin_;
@@ -153,7 +191,9 @@ private:
     bool                                         runtime_ready_ = false;
     bool                                         entered_ = false;
     bool                                         locked_ = false;
-    bool                                         pending_lock_ = false;
+    bool                                         closed_ = false;  ///< unlocked, plugin not in the foreground
+    bool                                         speech_ = false;
+    Leave                                        pending_leave_ = Leave::None;
     Residency                                    residency_ = Residency::Foreground;
     int64_t                                      next_tick_ms_ = 0;
 

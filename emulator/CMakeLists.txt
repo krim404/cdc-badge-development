@@ -3,7 +3,9 @@
 # A host CMake target that compiles selected READ-ONLY vendored cdc-badge-os
 # sources (drawing stack, view stack, plugin manager host-API bodies, WAMR)
 # against the shim/ ESP-IDF headers and the host backends in src/backends/.
-# The vendored firmware is consumed, never patched (research D3).
+# The vendored firmware is consumed, never changed (research D3); the drawing
+# libraries are copied into the build tree, where the firmware's own patches for
+# the text capture of the speech output apply to them.
 cmake_minimum_required(VERSION 3.20)
 project(cdc-badge-emulator CXX C)
 
@@ -34,15 +36,15 @@ include(FetchContent)
 # refuse outright; this floor keeps the fetched subprojects configurable.
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5 CACHE STRING "" FORCE)
 
-# mbedTLS 3.6 LTS - matches the ESP-IDF 5.x mbedTLS API the firmware uses.
+# Mbed TLS with TF-PSA-Crypto - the version ESP-IDF 6.1.1 ships. The release
+# archive contains the generated sources, which the git tag does not.
 set(ENABLE_TESTING OFF CACHE BOOL "" FORCE)
 set(ENABLE_PROGRAMS OFF CACHE BOOL "" FORCE)
 set(MBEDTLS_AS_SUBPROJECT ON)
 set(GEN_FILES OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(mbedtls
-    GIT_REPOSITORY https://github.com/Mbed-TLS/mbedtls.git
-    GIT_TAG        mbedtls-3.6.6
-    GIT_SHALLOW    TRUE)
+    URL      https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-4.1.1/mbedtls-4.1.1.tar.bz2
+    URL_HASH SHA256=3359a349e23db3d5536fcee032ae7b2ecbfc08972fab643089b5cbf2a375c98c)
 
 # cJSON - the manifest parser the firmware gets from ESP-IDF's json component.
 set(ENABLE_CJSON_TEST OFF CACHE BOOL "" FORCE)
@@ -165,8 +167,16 @@ target_include_directories(wamr PUBLIC
 # --------------------------------------------------------------------------
 # Reused vendored firmware sources (READ-ONLY)
 # --------------------------------------------------------------------------
-set(GFX ${VENDOR}/Adafruit-GFX)
-set(CALEPD ${VENDOR}/CalEPD)
+set(FIRMWARE_PATCHES ${VENDOR}/../patches)
+include(${FIRMWARE_PATCHES}/apply_patch.cmake)
+file(COPY ${VENDOR}/Adafruit-GFX ${VENDOR}/CalEPD
+     DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/patched
+     PATTERN .git EXCLUDE)
+set(GFX ${CMAKE_CURRENT_BINARY_DIR}/patched/Adafruit-GFX)
+set(CALEPD ${CMAKE_CURRENT_BINARY_DIR}/patched/CalEPD)
+apply_patch(${GFX} ${FIRMWARE_PATCHES}/gfx_no_write_printf.patch)
+apply_patch(${GFX} ${FIRMWARE_PATCHES}/gfx_text_capture_hook.patch)
+apply_patch(${CALEPD} ${FIRMWARE_PATCHES}/calepd_fill_screen_hook.patch)
 set(PLUGIN_MANAGER ${VENDOR}/plugin_manager)
 
 set(VENDOR_SOURCES
@@ -179,36 +189,59 @@ set(VENDOR_SOURCES
     ${CALEPD}/epd.cpp
     ${CALEPD}/models/goodisplay/gdey029T94.cpp
     # Core utilities
+    ${VENDOR}/cdc_core/src/Crypto.cpp
     ${VENDOR}/cdc_core/src/EventBus.cpp
     ${VENDOR}/cdc_core/src/Cp437.cpp
+    ${VENDOR}/cdc_core/src/ServiceRegistry.cpp
     ${VENDOR}/cdc_core/src/TropicSlotMap.cpp
     ${VENDOR}/cdc_hal/src/GfxClip.cpp
     # UI framework + views (the plugin-visible UI surface)
-    ${VENDOR}/cdc_ui/src/ViewStack.cpp
+    ${VENDOR}/cdc_ui/src/A11yAnnouncer.cpp
+    ${VENDOR}/cdc_ui/src/A11ySetting.cpp
+    ${VENDOR}/cdc_ui/src/A11yStatus.cpp
+    ${VENDOR}/cdc_ui/src/AltText.cpp
+    ${VENDOR}/cdc_ui/src/Describe.cpp
+    ${VENDOR}/cdc_ui/src/DescriptionAmends.cpp
+    ${VENDOR}/cdc_ui/src/DescriptionRecorder.cpp
     ${VENDOR}/cdc_ui/src/I18n.cpp
+    ${VENDOR}/cdc_ui/src/KeyboardInput.cpp
+    ${VENDOR}/cdc_ui/src/LayoutSetting.cpp
+    ${VENDOR}/cdc_ui/src/ListNav.cpp
+    ${VENDOR}/cdc_ui/src/TextCapture.cpp
+    ${VENDOR}/cdc_ui/src/TextDescribeSink.cpp
+    ${VENDOR}/cdc_ui/src/ViewStack.cpp
     ${VENDOR}/cdc_views/src/CanvasAnim.cpp
     ${VENDOR}/cdc_views/src/CanvasView.cpp
     ${VENDOR}/cdc_views/src/ColorPickerView.cpp
     ${VENDOR}/cdc_views/src/ConfirmView.cpp
     ${VENDOR}/cdc_views/src/ContextMenuView.cpp
+    ${VENDOR}/cdc_views/src/CountBubble.cpp
     ${VENDOR}/cdc_views/src/DateInputView.cpp
     ${VENDOR}/cdc_views/src/Fonts.cpp
     ${VENDOR}/cdc_views/src/FrameSequencer.cpp
     ${VENDOR}/cdc_views/src/FrameStore.cpp
     ${VENDOR}/cdc_views/src/HtmlViewerHook.cpp
+    ${VENDOR}/cdc_views/src/IconAlt.cpp
+    ${VENDOR}/cdc_views/src/IconPickerView.cpp
+    ${VENDOR}/cdc_views/src/IconRender.cpp
+    ${VENDOR}/cdc_views/src/Icons.cpp
     ${VENDOR}/cdc_views/src/ImageView.cpp
     ${VENDOR}/cdc_views/src/InfoView.cpp
     ${VENDOR}/cdc_views/src/ListView.cpp
     ${VENDOR}/cdc_views/src/MarkdownParser.cpp
     ${VENDOR}/cdc_views/src/MarkdownView.cpp
     ${VENDOR}/cdc_views/src/MessageBox.cpp
+    ${VENDOR}/cdc_views/src/NumberEntry.cpp
     ${VENDOR}/cdc_views/src/PasswordT9View.cpp
     ${VENDOR}/cdc_views/src/PinEntryView.cpp
     ${VENDOR}/cdc_views/src/RenderHelpers.cpp
     ${VENDOR}/cdc_views/src/SliderView.cpp
     ${VENDOR}/cdc_views/src/T9InputView.cpp
+    ${VENDOR}/cdc_views/src/TextEdit.cpp
     ${VENDOR}/cdc_views/src/TimeInputView.cpp
     ${VENDOR}/cdc_views/src/ToastView.cpp
+    ${VENDOR}/cdc_views/src/TypingHost.cpp
+    ${VENDOR}/cdc_views/src/ViewDescribe.cpp
     ${VENDOR}/cdc_views/src/QrRaster.cpp
     ${VENDOR}/cdc_views/src/MonoSurface.cpp
     # Image pipeline used by ImageView / host_fs image viewing
@@ -249,6 +282,8 @@ set(VENDOR_SOURCES
     ${PLUGIN_MANAGER}/src/CapabilityChecker.cpp
     ${PLUGIN_MANAGER}/src/CmdReply.cpp
     ${PLUGIN_MANAGER}/src/Prerequisites.cpp
+    ${PLUGIN_MANAGER}/src/PluginCounts.cpp
+    ${PLUGIN_MANAGER}/src/PluginDescription.cpp
     ${PLUGIN_MANAGER}/src/PluginUiState.cpp
     ${PLUGIN_MANAGER}/src/WamrImports.cpp
     ${PLUGIN_MANAGER}/src/host_str_conv.cpp
@@ -285,6 +320,22 @@ set(VENDOR_SOURCES
     ${PLUGIN_MANAGER}/src/host_api_surface.cpp
     ${PLUGIN_MANAGER}/src/host_api_vcard.cpp
     ${PLUGIN_MANAGER}/src/host_api_ext_feature.cpp
+    # UART and SPI on virtual pins, and the triggers that start a plugin by a
+    # frame or an edge, with the firmware alert of the locked badge
+    ${PLUGIN_MANAGER}/src/host_api_uart.cpp
+    ${PLUGIN_MANAGER}/src/host_api_spi.cpp
+    ${PLUGIN_MANAGER}/src/PluginTrigger.cpp
+    ${PLUGIN_MANAGER}/src/UartTrigger.cpp
+    ${PLUGIN_MANAGER}/src/GpioTrigger.cpp
+    ${VENDOR}/cdc_os_ui/src/TriggerAlertUi.cpp
+    # Key access: the firmware consent flow over the firmware 2FA store
+    ${PLUGIN_MANAGER}/src/host_api_key.cpp
+    ${PLUGIN_MANAGER}/src/SshAuthBlob.cpp
+    ${VENDOR}/mod_2fa/src/OathStore.cpp
+    ${VENDOR}/cdc_core/src/NvsSpace.cpp
+    ${VENDOR}/cdc_core/src/TropicStorage.cpp
+    ${VENDOR}/cdc_keyboard/src/KeyMap.cpp
+    ${VENDOR}/cdc_keyboard/src/KeyboardLayout.cpp
     # Host API 0.9 alarms over the firmware alarm service; a due alarm rings
     # with the firmware alarm view on the emulator screen
     ${PLUGIN_MANAGER}/src/host_api_alarm.cpp
@@ -293,16 +344,18 @@ set(VENDOR_SOURCES
     ${VENDOR}/cdc_os_ui/src/views/AlarmView.cpp
 )
 
-# German language file compiled in as I18n.cpp expects it (the firmware's
-# EMBED_TXTFILES symbol, NUL-terminated).
-set(LANG_DE_JSON ${VENDOR}/../assets/i18n/lang_de.json)
-set(LANG_DE_CPP ${CMAKE_CURRENT_BINARY_DIR}/lang_de_json.cpp)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${LANG_DE_JSON})
-file(READ ${LANG_DE_JSON} LANG_DE_HEX HEX)
-string(REGEX REPLACE "(..)" "0x\\1," LANG_DE_HEX "${LANG_DE_HEX}")
-file(WRITE ${LANG_DE_CPP}
-    "extern \"C\" const unsigned char kLangDeJsonBytes[] asm(\"_binary_lang_de_json_start\") = {${LANG_DE_HEX}0x00};\n")
-list(APPEND VENDOR_SOURCES ${LANG_DE_CPP})
+# German texts and keyboard layout compiled in as I18n.cpp and LayoutSetting.cpp
+# expect them (the firmware's EMBED_TXTFILES symbols, NUL-terminated).
+foreach(ASSET lang_de kbd_de)
+    set(ASSET_JSON ${VENDOR}/../assets/i18n/${ASSET}.json)
+    set(ASSET_CPP ${CMAKE_CURRENT_BINARY_DIR}/${ASSET}_json.cpp)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${ASSET_JSON})
+    file(READ ${ASSET_JSON} ASSET_HEX HEX)
+    string(REGEX REPLACE "(..)" "0x\\1," ASSET_HEX "${ASSET_HEX}")
+    file(WRITE ${ASSET_CPP}
+        "extern \"C\" const unsigned char ${ASSET}_bytes[] asm(\"_binary_${ASSET}_json_start\") = {${ASSET_HEX}0x00};\n")
+    list(APPEND VENDOR_SOURCES ${ASSET_CPP})
+endforeach()
 
 # --------------------------------------------------------------------------
 # Emulator sources
@@ -327,6 +380,7 @@ set(EMULATOR_SOURCES
     src/backends/HostPower.cpp
     src/backends/HostRtc.cpp
     src/backends/HostSecureElement.cpp
+    src/backends/HostUart.cpp
     src/backends/VirtualClock.cpp
     src/frontends/Console.cpp
     src/frontends/PngFrontend.cpp
@@ -351,12 +405,15 @@ target_include_directories(emulator_core PUBLIC
     ${VENDOR}/cdc_core/include
     ${VENDOR}/cdc_hal/include
     ${VENDOR}/cdc_image/include
+    ${VENDOR}/cdc_keyboard/include
     ${VENDOR}/libjpeg
     ${VENDOR}/cdc_log/include
     ${VENDOR}/cdc_msg/include
+    ${VENDOR}/mod_2fa/include
     ${VENDOR}/mod_vcard/include
     ${VENDOR}/mod_sao/include
     ${VENDOR}/cdc_os_ui/include
+    ${VENDOR}/cdc_os_ui/src        # AppUiInternal.h
     ${VENDOR}/cdc_ui/include
     ${VENDOR}/cdc_views/include
     ${PLUGIN_MANAGER}/include
@@ -383,7 +440,7 @@ target_link_libraries(emulator_core PUBLIC
     cjson
     esp_qrcode
     mbedtls
-    mbedcrypto
+    tfpsacrypto
     mbedx509
     monocypher_ed25519
     lodepng_static
@@ -444,14 +501,11 @@ if(NOT MSVC)
     # stb single-header writer trips -Wextra; not our code.
     set_source_files_properties(src/frontends/PngFrontend.cpp
         PROPERTIES COMPILE_OPTIONS "-Wno-missing-field-initializers")
-    # CalEPD prints banners and always-0 refresh STATS to stdout; Adafruit-GFX
-    # prints a "write(NN) Custom font" line per classic-font glyph. Reroute the
-    # vendored firmware's printf into the debug log so stdout stays
-    # machine-readable (must come after the blanket VENDOR_SOURCES property,
-    # which it replaces).
+    # CalEPD prints banners and always-0 refresh STATS to stdout. Reroute its
+    # printf into the debug log so stdout stays machine-readable (must come after
+    # the blanket VENDOR_SOURCES property, which it replaces).
     set_source_files_properties(
         ${CALEPD}/epd.cpp ${CALEPD}/models/goodisplay/gdey029T94.cpp
-        ${GFX}/Adafruit_GFX.cpp
         PROPERTIES COMPILE_OPTIONS
         "-w;-include;${CMAKE_CURRENT_SOURCE_DIR}/src/shim/calepd_printf_redirect.h")
 endif()

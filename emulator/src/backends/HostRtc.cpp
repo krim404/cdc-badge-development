@@ -44,7 +44,7 @@ void HostRtc::getTime(struct tm* timeinfo) const
     if (!timeinfo) {
         return;
     }
-    const time_t now = getTimestamp() + tz_offset_ * 3600;
+    const time_t now = getTimestamp() + utcOffset() * 3600;
 #ifdef _WIN32
     gmtime_s(timeinfo, &now);
 #else
@@ -75,9 +75,9 @@ bool HostRtc::setTime(int hour, int minute, int second)
     t.tm_min = minute;
     t.tm_sec = second;
 #ifdef _WIN32
-    return setTimestamp(_mkgmtime(&t) - tz_offset_ * 3600);
+    return setTimestamp(_mkgmtime(&t) - utcOffset() * 3600);
 #else
-    return setTimestamp(timegm(&t) - tz_offset_ * 3600);
+    return setTimestamp(timegm(&t) - utcOffset() * 3600);
 #endif
 }
 
@@ -89,9 +89,9 @@ bool HostRtc::setDate(int year, int month, int day)
     t.tm_mon = month - 1;
     t.tm_mday = day;
 #ifdef _WIN32
-    return setTimestamp(_mkgmtime(&t) - tz_offset_ * 3600);
+    return setTimestamp(_mkgmtime(&t) - utcOffset() * 3600);
 #else
-    return setTimestamp(timegm(&t) - tz_offset_ * 3600);
+    return setTimestamp(timegm(&t) - utcOffset() * 3600);
 #endif
 }
 

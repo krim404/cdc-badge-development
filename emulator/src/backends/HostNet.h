@@ -66,12 +66,39 @@ public:
     bool getIpAddress(char* ip, size_t len) const override;
     bool getMacAddress(uint8_t* mac) const override;
     int8_t getRssi() const override { return -42; }
-    bool startScan() override { return true; }
+    bool startScan(uint8_t channel) override
+    {
+        (void)channel;
+        return true;
+    }
     bool isScanComplete() const override { return true; }
     uint8_t getScanResults(cdc::hal::WifiScanResult* results,
                            uint8_t maxResults) override;
+    uint8_t getScanNetworks(cdc::hal::WifiScanResult* results, uint8_t maxResults) override
+    {
+        return getScanResults(results, maxResults);
+    }
     const cdc::hal::WifiApConfig* getApConfig() const override { return nullptr; }
     uint8_t getConnectedStations() const override { return 0; }
+
+    // FTM ranging needs a radio: the driver refuses.
+    bool startFtmResponder(const char* ssid, uint8_t* bssidOut, uint8_t& channelOut) override
+    {
+        (void)ssid;
+        (void)bssidOut;
+        (void)channelOut;
+        return false;
+    }
+    void stopFtmResponder() override {}
+    bool isFtmResponderActive() const override { return false; }
+    bool startFtm(const uint8_t* bssid, uint8_t channel, uint8_t frames) override
+    {
+        (void)bssid;
+        (void)channel;
+        (void)frames;
+        return false;
+    }
+    cdc::hal::FtmResult getFtmResult() const override { return {}; }
 
 private:
     HostWifi() = default;

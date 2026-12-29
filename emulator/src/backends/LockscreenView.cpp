@@ -3,12 +3,31 @@
 #include <cstdio>
 
 #include "cdc_hal/IDisplay.h"
-#include "goodisplay/gdey029T94.h"
 #include "plugin_manager/LockscreenRegistry.h"
 #include "plugin_manager/Plugin.h"
 #include "plugin_manager/PluginManager.h"
 
+#include "AppUiInternal.h"
+#include "cdc_views/FrameSequencer.h"
+
+namespace {
+
+emu::LockscreenView* g_lockscreen = nullptr;
+
+}  // namespace
+
 namespace emu {
+
+LockscreenView::LockscreenView() { g_lockscreen = this; }
+
+LockscreenView::~LockscreenView() { g_lockscreen = nullptr; }
+
+void LockscreenView::requestUnlock()
+{
+    if (on_unlock_) {
+        on_unlock_(unlock_ctx_);
+    }
+}
 
 void LockscreenView::render(bool partial)
 {
@@ -26,10 +45,10 @@ void LockscreenView::render(bool partial)
     gfx->setTextColor(EPD_BLACK);
     gfx->setTextSize(2);
     gfx->setCursor(10, 18);
-    gfx->print("LOCKED");
+    gfx->print(closed_ ? "PLUGIN CLOSED" : "LOCKED");
     gfx->setTextSize(1);
     gfx->setCursor(10, 44);
-    gfx->print("Emulator fake lockscreen");
+    gfx->print(closed_ ? "Unlocked, no plugin on screen" : "Emulator fake lockscreen");
 
     // Plugin quick-actions, selectable by digit like the badge's menu.
     cdc::plugin_manager::LockscreenRegistration items[8];
@@ -52,7 +71,7 @@ void LockscreenView::render(bool partial)
     }
 
     gfx->setCursor(10, 120);
-    gfx->print("[Y] unlock");
+    gfx->print(closed_ ? "[Y] start" : "[Y] unlock");
     display->flushSync(cdc::hal::RefreshMode::PARTIAL);
     dirty_ = false;
 }
@@ -60,9 +79,7 @@ void LockscreenView::render(bool partial)
 cdc::ui::InputResult LockscreenView::onKey(char key)
 {
     if (key == 'Y') {
-        if (on_unlock_) {
-            on_unlock_(unlock_ctx_);
-        }
+        requestUnlock();
         return cdc::ui::InputResult::CONSUMED;
     }
     if (key >= '1' && key <= '8') {
@@ -83,3 +100,27 @@ cdc::ui::InputResult LockscreenView::onKey(char key)
 }
 
 }  // namespace emu
+
+/* --- AppUi host definitions for the firmware's trigger alert: the fake
+ * lockscreen unlocks without a PIN. ---------------------------------------- */
+namespace cdc::ui {
+
+bool isBadgeLocked() { return core::ModuleRegistry::instance().isLocked(); }
+
+bool noticeScreenFree()
+{
+    auto& stack = ViewStack::instance();
+    return !stack.hasModal() && stack.exclusiveOwner() == nullptr && !FrameSequencer::anyRunning();
+}
+
+void requestUnlockForTransfer(void (*onUnlocked)(void*), void* userData)
+{
+    if (g_lockscreen) {
+        g_lockscreen->requestUnlock();
+    }
+    if (onUnlocked) {
+        onUnlocked(userData);
+    }
+}
+
+}  // namespace cdc::ui

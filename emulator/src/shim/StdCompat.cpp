@@ -35,8 +35,10 @@ char* utoa(unsigned value, char* str, int base)
 
 }  // extern "C"
 
-/* --- PinManager host definitions (PinEntryView shows badge-lockout state;
- * the emulator has no PIN subsystem, so the badge is never blocked). ------ */
+/* --- PinManager host definitions: the badge PIN of the emulator is always the
+ * factory default 123456 and is never blocked. ------------------------------ */
+#include <cstring>
+
 #include "cdc_core/PinManager.h"
 
 namespace cdc::core {
@@ -54,6 +56,12 @@ uint8_t PinManager::getBadgeRetries() const { return MAX_RETRIES; }
 uint32_t PinManager::getLockoutRemainingMs() const { return 0; }
 
 bool PinManager::isBatteryTooLowToStore() const { return false; }
+
+bool PinManager::verifyBadgePin(const char* pin, PinInput input)
+{
+    (void)input;
+    return pin && std::strcmp(pin, "123456") == 0;
+}
 
 }  // namespace cdc::core
 

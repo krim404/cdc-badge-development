@@ -40,6 +40,15 @@ public:
     time_t getLastSetTime() const override { return last_set_; }
     void setTimezoneOffset(int8_t hours) override { tz_offset_ = hours; }
     int8_t getTimezoneOffset() const override { return tz_offset_; }
+    void setDaylightSaving(bool on) override { dst_ = on; }
+    bool isDaylightSaving() const override { return dst_; }
+    /// The virtual expansion bus has no DS3231.
+    cdc::hal::ExternalClockReading syncExternalClock(cdc::hal::ClockSync mode) override
+    {
+        (void)mode;
+        return {};
+    }
+    void releaseExternalClock() override {}
 
 private:
     HostRtc() = default;
@@ -52,6 +61,7 @@ private:
     bool                    time_set_ = true;
     time_t                  last_set_ = 0;  ///< 0 until a setter ran
     int8_t                  tz_offset_ = 0;
+    bool                    dst_ = false;
     cdc::core::ServiceState state_ = cdc::core::ServiceState::UNINITIALIZED;
 };
 

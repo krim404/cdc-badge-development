@@ -17,7 +17,8 @@ just works.
 > something may break, not run correctly, or behave unexpectedly, and it may well
 > be the upstream platform rather than your plugin. The `vendor/` submodules are
 > pinned to a known state; update them deliberately, and report genuine platform
-> bugs upstream.
+> bugs upstream. Plugins built here need a badge firmware with host API level
+> 0.9.4 or newer (the level `PLUGIN INFO` reports, not the firmware version).
 
 ## ▶ Start here
 
@@ -62,7 +63,7 @@ python3 tools/badge.py emulate hello --headless --keys 1,2,Y --frames out/
 
 While it runs, the terminal doubles as the badge's serial console: type `help`
 for commands like `paste <text>` (into an open T9 editor), `key`, `event`,
-`cmd` or `screenshot`. See [`emulator/README.md`](./emulator/README.md) for
+`cmd`, `scan`, `pin` or `screenshot`. See [`emulator/README.md`](./emulator/README.md) for
 everything it can (and deliberately cannot) do.
 
 ### Vibe / spec-driven (AI)
