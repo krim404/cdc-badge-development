@@ -50,11 +50,11 @@
     },
     {
       "label": "Flash plugin",
-      "detail": "Build + upload to a connected badge, start it, and stream logs",
+      "detail": "Build + upload to a connected badge and stream its log",
       "type": "process",
       "command": "${workspaceFolder}/.venv/bin/python",
       "windows": { "command": "${workspaceFolder}/.venv/Scripts/python.exe" },
-      "args": ["tools/badge.py", "flash", "${input:pluginName}", "--start", "--monitor"],
+      "args": ["tools/badge.py", "flash", "${input:pluginName}", "--monitor"],
       "problemMatcher": []
     },
     {

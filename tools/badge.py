@@ -21,7 +21,6 @@ Design notes for the curious student:
 from __future__ import annotations
 
 import argparse
-import getpass
 import json
 import os
 import re
@@ -42,7 +41,7 @@ WASM_OPT_FLAGS = ["-Oz", "--enable-bulk-memory", "--enable-nontrapping-float-to-
 BINARYEN_VERSION = "version_119"
 BAUD = 115200
 # Plugin ids: the badge derives file names and the NVS namespace from them.
-PLUGIN_NAME = re.compile(r"[a-z][a-z0-9_]{0,30}")
+PLUGIN_NAME = re.compile(r"[a-z][a-z0-9_]{1,31}")
 FIRMWARE = ROOT / "vendor" / "cdc-badge-os"
 # Firmware submodules that the emulator compiles, relative to FIRMWARE.
 EMULATOR_SUBMODULES = ("components/Adafruit-GFX", "components/CalEPD",
@@ -152,7 +151,7 @@ def cmd_new(a: argparse.Namespace) -> None:
     """Copy the test-ready starter so every new plugin ships with a test."""
     if not PLUGIN_NAME.fullmatch(a.name):
         fail(f"{a.name!r} is no valid plugin name: use lower-case letters, digits "
-             "and _, start with a letter, at most 31 characters")
+             "and _, start with a letter, 2 to 32 characters")
     dst = PLUGINS / a.name
     if dst.exists():
         fail(f"plugins/{a.name} already exists")
@@ -237,27 +236,19 @@ def cmd_test(a: argparse.Namespace) -> None:
 
 
 def cmd_flash(a: argparse.Namespace) -> None:
-    """Build, upload to the badge, optionally start and watch logs."""
+    """Build, upload to the badge, optionally watch the log."""
     src_dir, wasm, meta = resolve_plugin(a.name)
     if src_dir is not None and (not a.no_build or not wasm.exists()):
         build_wasm(src_dir, src_dir.name)
     plugin_id = json.loads(meta.read_text(encoding="utf-8"))["id"]
-    pin = a.pin or os.environ.get("BADGE_PIN")
-    if a.start and not pin and sys.stdin.isatty():
-        # Upload and start are two sessions: ask once for both.
-        pin = getpass.getpass("Badge PIN (empty: no AUTH): ")
     args = ["--wasm", str(wasm), "--meta", str(meta)]
     lang = meta.with_name(f"{plugin_id}.lang.json")
     if lang.exists():
         args += ["--lang", str(lang)]
-    upload(args, pin, a.port)
-    if a.start:
-        # --start is a separate upload.py invocation (its own argument group).
-        upload(["--start", plugin_id], pin, a.port)
-    # One clear completion line BEFORE the (blocking) monitor, so the job is
-    # obviously finished even if the monitor is interrupted.
-    done = "flashed and started" if a.start else "flashed"
-    print(f"Plugin '{plugin_id}' {done}. Run 'badge monitor' to see its log.")
+    upload(args, a.pin, a.port)
+    # The badge starts a new or changed plugin only after its user confirmed it.
+    print(f"Plugin '{plugin_id}' is on the badge. Unlock the badge, open it under "
+          "Plugins and confirm its permissions with Y.")
     if a.monitor:
         _monitor(a.port, seconds=None, until=None)
 
@@ -431,8 +422,6 @@ def cmd_list(a: argparse.Namespace) -> None:
 
 def cmd_start(a: argparse.Namespace) -> None:
     upload(["--start", a.name], a.pin, a.port)
-    print(f"-> start requested for '{a.name}' (see the badge reply above). "
-          f"Run 'badge monitor' to watch its log.")
 
 
 def cmd_stop(a: argparse.Namespace) -> None:
@@ -465,7 +454,6 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("flash", help="build + upload a plugin to the badge")
     sp.add_argument("name", help="plugin name (plugins/, vendored examples) or a .wasm path")
-    sp.add_argument("--start", action="store_true", help="start the plugin after upload")
     sp.add_argument("--monitor", action="store_true", help="stream logs after flashing")
     sp.add_argument("--no-build", action="store_true", help="upload the existing .wasm")
     with_serial(sp)

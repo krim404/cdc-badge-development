@@ -50,8 +50,11 @@ macOS/Linux type `python3`, on Windows `python`:
 python3 tools/badge.py new   hello        # create a plugin in plugins/hello/
 python3 tools/badge.py test  hello        # run host-side tests (write tests first!)
 python3 tools/badge.py build hello        # compile to .wasm
-python3 tools/badge.py flash hello --start --monitor   # upload, run, watch (Ctrl-C to stop)
+python3 tools/badge.py flash hello --monitor   # upload and watch the log (Ctrl-C to stop)
 ```
+
+Then unlock the badge, open the plugin under **Plugins** and confirm its permissions
+with `Y`; the badge asks again after every change of the plugin.
 
 Your code lives in **`plugins/hello/src/lib.rs`**.
 

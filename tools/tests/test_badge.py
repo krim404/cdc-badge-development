@@ -39,7 +39,7 @@ class NewPlugin(unittest.TestCase):
         self.assertTrue((made / ".cargo/config.toml").is_file())
 
     def test_a_name_the_badge_refuses_creates_nothing(self):
-        for name in ("My-Game", "../x", "1st", "a" * 32, ""):
+        for name in ("My-Game", "../x", "1st", "a", "a" * 33, ""):
             with self.subTest(name=name), self.assertRaises(SystemExit):
                 self.new(name)
         self.assertEqual(list(self.plugins.iterdir()), [])
@@ -47,7 +47,7 @@ class NewPlugin(unittest.TestCase):
 
 class Flash(unittest.TestCase):
     def flash(self, name, **options):
-        args = {"no_build": False, "start": True, "monitor": False, "pin": None, "port": None}
+        args = {"no_build": False, "monitor": False, "pin": None, "port": None}
         calls = []
         with mock.patch.object(badge, "build_wasm") as build, \
                 mock.patch.object(badge, "run", lambda cmd, _problem, **kw: calls.append((cmd, kw))), \
@@ -61,10 +61,9 @@ class Flash(unittest.TestCase):
 
     def test_the_pin_is_not_an_argument(self):
         _, calls = self.flash("starter", pin="4711")
-        self.assertEqual(len(calls), 2)
-        for cmd, options in calls:
-            self.assertNotIn("4711", cmd)
-            self.assertEqual(options["env"]["BADGE_PIN"], "4711")
+        (cmd, options), = calls
+        self.assertNotIn("4711", cmd)
+        self.assertEqual(options["env"]["BADGE_PIN"], "4711")
 
     def test_a_vendored_plugin_brings_its_language_file(self):
         _, calls = self.flash("qr_totp", pin="1")

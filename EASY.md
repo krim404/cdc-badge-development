@@ -150,11 +150,13 @@ warns that the update empties the storage for plugins and files. Then plug the b
 into USB and run:
 
 ```sh
-$ python3 tools/badge.py flash hello --start --monitor
+$ python3 tools/badge.py flash hello --monitor
 ```
 
-It builds, asks for the PIN of your badge, uploads, starts the plugin, and streams
-its log (`--monitor` keeps running until you press Ctrl-C).
+It builds, asks for the PIN of your badge, uploads the plugin and streams its log
+(`--monitor` keeps running until you press Ctrl-C). Now unlock the badge, open your
+plugin under **Plugins** and press **Y** on the page with its permissions. The badge
+shows that page again after every change of the plugin.
 
 ### The AI way (vibe / spec-driven)
 

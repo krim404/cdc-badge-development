@@ -102,7 +102,7 @@ python tools/badge.py new   <name>          # scaffold a test-ready plugin in pl
 python tools/badge.py test  <name>          # cargo test on the host  (write tests first)
 python tools/badge.py build <name>          # cargo build wasm + wasm-opt -> dist/<name>.wasm
 python tools/badge.py emulate <name> [--headless --keys 1,Y --cmd "args" --frames out/]  # run off-device
-python tools/badge.py flash <name> --start --monitor   # upload over USB, start, stream logs
+python tools/badge.py flash <name> --monitor           # upload over USB, stream logs
 python tools/badge.py monitor [--seconds N] [--until TEXT]   # read the serial log
 python tools/badge.py list|start <id>|stop|delete <id>       # manage plugins on the device
 ```
@@ -117,6 +117,11 @@ The badge asks for its PIN before it takes an upload. Type it when asked, or set
 `BADGE_PIN` in the environment. There is **no default PIN**: the owner chose it at
 the first start. If it is rejected, ask the owner; never try other PINs, wrong
 attempts lock the badge.
+
+The badge starts a new or changed plugin only after the user opened it under
+**Plugins** and confirmed its permissions with `Y`: ask them to do that after every
+flash. `start` answers `ERR unconfirmed` until then and `ERR start 13` on a locked
+badge.
 
 `emulate` builds the emulator when needed. `emulate`, `build`, `test` and `flash`
 also take the vendored plugins by name (`emulate qr_totp --scanner`): run the one

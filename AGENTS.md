@@ -23,7 +23,7 @@ task / `python scripts/setup.py` provisions everything first.
 | Build | `python tools/badge.py build <name>` |
 | Test (host) | `python tools/badge.py test <name>` |
 | Run off-device | `python tools/badge.py emulate <name>` |
-| Flash + run + logs | `python tools/badge.py flash <name> --start --monitor` |
+| Flash + logs | `python tools/badge.py flash <name> --monitor` |
 | Serial log | `python tools/badge.py monitor` |
 | Manage | `python tools/badge.py list|start|stop|delete ...` |
 
@@ -42,6 +42,11 @@ The badge asks for its PIN before it takes an upload. Type it when asked, or set
 the first start. If it is rejected, ask the owner; never try other PINs, wrong
 attempts lock the badge. For an agent that means: ask the user to set
 `BADGE_PIN`, never guess one.
+
+The badge starts a new or changed plugin only after the user opened it under Plugins
+and confirmed its permissions with `Y`: ask them to do that after every flash, and
+test with `emulate` first. `start` works only for a plugin confirmed since its last
+upload, on an unlocked badge.
 
 Plugins built here need badge firmware **0.9.5** or newer (host API level 0.9.4).
 

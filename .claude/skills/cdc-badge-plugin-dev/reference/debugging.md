@@ -51,6 +51,9 @@ Over serial you can also send `PLUGIN INFO <id>` (caps, api level, memory) and
 `PLUGIN DEBUG` (toggle extra plugin debug logging). Common **load rejections**
 (shown on flash / in the log):
 
+- `ERR unconfirmed` → the plugin is new or changed: open it once under **Plugins** on
+  the badge and confirm its permissions with `Y`.
+- `ERR start 13` → the badge is locked: unlock it first.
 - "plugin needs host API 0.9.4, firmware provides ..." → update the badge to firmware 0.9.5 or newer: the
   build embeds the level of the vendored SDK, so lowering `host_api_level_min` does not help.
 - invalid manifest → check `meta.json` against `vendor/cdc-badge-plugins/docs/manifest_schema.md`.
