@@ -35,7 +35,11 @@ submodules under `vendor/` and stays current when you update them
 
 ## Keeping it current
 
+The plugins then need a badge firmware at least as new as the submodules.
+
 ```sh
 git submodule update --remote vendor/cdc-badge-os vendor/cdc-badge-plugins
+python scripts/check_guides.py    # what in the guides no longer matches the SDK
+python tools/badge.py emulate starter
 git add vendor && git commit -m "Update vendored knowledge"
 ```

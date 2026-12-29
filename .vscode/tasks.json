@@ -11,6 +11,15 @@
       "problemMatcher": []
     },
     {
+      "label": "New plugin",
+      "detail": "Create plugins/<name> from the starter",
+      "type": "process",
+      "command": "${workspaceFolder}/.venv/bin/python",
+      "windows": { "command": "${workspaceFolder}/.venv/Scripts/python.exe" },
+      "args": ["tools/badge.py", "new", "${input:newPluginName}"],
+      "problemMatcher": []
+    },
+    {
       "label": "Build plugin",
       "detail": "Compile a plugin to an optimised .wasm",
       "type": "process",
@@ -28,6 +37,15 @@
       "windows": { "command": "${workspaceFolder}/.venv/Scripts/python.exe" },
       "args": ["tools/badge.py", "test", "${input:pluginName}"],
       "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "Run in emulator",
+      "detail": "Build a plugin and run it in a window, no badge needed",
+      "type": "process",
+      "command": "${workspaceFolder}/.venv/bin/python",
+      "windows": { "command": "${workspaceFolder}/.venv/Scripts/python.exe" },
+      "args": ["tools/badge.py", "emulate", "${input:pluginName}"],
       "problemMatcher": []
     },
     {
@@ -55,6 +73,11 @@
       "type": "promptString",
       "description": "Plugin name (folder under plugins/)",
       "default": "starter"
+    },
+    {
+      "id": "newPluginName",
+      "type": "promptString",
+      "description": "Name of the new plugin (lower-case letters, digits, _)"
     }
   ]
 }

@@ -64,6 +64,10 @@ req.body(body: &[u8]) -> Result<()>;          // at most 1 MiB; host adds Conten
 req.perform() -> Result<i32>;                 // returns HTTP status code
 req.content_length() -> usize;                // 0 if unknown/chunked
 req.read_to_string() -> Result<String>;       // streams ~1 KiB chunks, UTF-8
+req.read_to_string_max(max) -> Result<String>;   // cut at max bytes; read_to_vec_max for raw bytes
+req.read_chunk(buf: &mut [u8]) -> Result<usize>; // piece by piece, Ok(0) at the end
+req.location() -> Result<Option<String>>;     // target of a redirect that was not followed
+http::open_in_browser(url: &str) -> Result<()>;   // the badge's own browser shows the page
 ```
 
 Supported methods: `GET`, `POST`, `PUT`, `DELETE`. See `examples/news_feed` and
@@ -78,6 +82,9 @@ if status == 200 {
     let body = req.read_to_string()?;
 }   // handle closed on drop
 ```
+
+A response can be larger than the plugin memory: cap it with the `_max` calls, or
+parse it with `read_chunk` while it arrives.
 
 ## socket (module `socket`, capability `socket`)
 
@@ -161,6 +168,9 @@ ble::read_char(conn: u32, value_handle: u16, action_id: u32) -> Result<()>;
 ble::consume_read(buf: &mut [u8]) -> Result<usize>;
 ble::write_char(conn: u32, value_handle: u16, data: &[u8], with_response: bool) -> Result<()>;
 ble::subscribe(conn: u32, cccd_handle: u16, action_id: u32) -> Result<()>;
+ble::subscribe_char(conn: u32, value_handle: u16, action_id: u32) -> Result<()>;  // finds the CCCD itself
+ble::get_mtu(conn: u32) -> u16;                              // payload bytes per write
+ble::on_write_complete(action_id: u32) -> Result<()>;        // paces chunked writes, 0 stops
 ble::consume_notification(buf: &mut [u8]) -> Result<Option<(u16, usize)>>;  // (value_handle, len)
 ble::scan_is_badge(addr: &[u8; 6]) -> Result<bool>;          // device of the last scan is a badge
 ble::Track::start(addr: &[u8; 6]) -> Result<Track>;          // record its signal strength, stops on drop

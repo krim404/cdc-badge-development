@@ -55,7 +55,8 @@ The mistakes that cost real time on this platform. Apply these proactively.
   plugins; two plugins with the same namespace both refuse to start.
 - **`host_api_level_min`** must be ≤ the firmware's level, or the badge refuses to
   load the plugin. The build also embeds the level of the vendored SDK, with the
-  same effect: update the badge firmware when the submodules move. `linear_memory_kb` is `[16, 4096]` and caps the whole linear
+  same effect: level 0.9.4 needs badge firmware 0.9.5 or newer.
+- `linear_memory_kb` is `[16, 4096]` and caps the whole linear
   memory: a module linked with Rust's default 1 MiB stack starts with 1088 KB
   and does not load. Keep the template's `.cargo/config.toml`
   (`-zstack-size=32768`).
@@ -91,12 +92,14 @@ The mistakes that cost real time on this platform. Apply these proactively.
   See the cleanup checklist in `capabilities-and-lifecycle.md`.
 - **Never push a view per animation frame.** An animation is ONE canvas pushed in
   `plugin_on_enter` and reused for every frame: update via canvas elements
-  (`canvas::elem_move/set_offset/show/remove` + `commit(false)`, see `canvas.md`)
+  (`canvas::elem_move/set_offset/show/remove` + `commit(false)`, see `canvas.md`),
+  let a tween or sprite do it (`graphics.md`),
   or clear+redraw the same view. Pushing a fresh view per frame floods the view
   stack, forces full repaints and traps the user behind dozens of back-presses.
 - **Don't double-pop a host dialog.** `push_confirm`, the slider, T9/password, and the
-  date/time/PIN/colour pickers **pop themselves before the action fires** - calling
-  `ui::pop()` again in their handler pops the view underneath. By contrast a list or
+  date/time/colour pickers **pop themselves before the action fires** - calling
+  `ui::pop()` again in their handler pops the view underneath. The PIN entry is the
+  exception: it waits for `ui::pin_entry_result`. By contrast a list or
   canvas you pushed stays up and is yours to pop. Contract table: `ui-views.md`.
 - **`background` vs `autoload`**: `background` keeps the plugin loaded and ticking
   after the user leaves; `autoload` starts it headless at boot (no `on_enter`).

@@ -28,11 +28,22 @@ task / `python scripts/setup.py` provisions everything first.
 | Manage | `python tools/badge.py list|start|stop|delete ...` |
 
 `badge emulate` runs a plugin **without hardware** against the real firmware
-drawing stack and host API (same WAMR runtime, pixel-identical frames). Build
-the emulator once (`cmake -S emulator -B emulator/build && cmake --build
-emulator/build`), then iterate with `--headless --keys 1,2,Y,N --frames out/`
+drawing stack and host API (same WAMR runtime, pixel-identical frames). It builds
+the emulator when needed (the first time takes some minutes). Iterate with `--headless --keys 1,2,Y,N --frames out/`
 for scripted, deterministic runs or `--snapshot` for regression checks. See
 `emulator/README.md` for the full option table and what is (not) emulated.
+
+`<name>` is a plugin in `plugins/` or one of the vendored examples and plugins, so
+`python tools/badge.py emulate snake` works too. `flash` and `emulate` always build
+first; `--no-build` uses the existing `.wasm`.
+
+The badge asks for its PIN before it takes an upload. Type it when asked, or set
+`BADGE_PIN` in the environment. There is **no default PIN**: the owner chose it at
+the first start. If it is rejected, ask the owner; never try other PINs, wrong
+attempts lock the badge. For an agent that means: ask the user to set
+`BADGE_PIN`, never guess one.
+
+Plugins built here need badge firmware **0.9.5** or newer (host API level 0.9.4).
 
 Flashing and the serial monitor run **on the host** over USB (115200). WebSerial
 is not a way around USB - it still needs the badge plugged in, just accessed by a
@@ -56,6 +67,10 @@ machine the badge is plugged into. Do not assume USB inside a container.
   before claiming done, prefer existing patterns, keep changes minimal, do not
   invent APIs/packages.
 - **Docs describe the current state only** - no history, rationale, or migration notes.
+
+After an update of the submodules run `python scripts/check_guides.py`: it lists
+every function, return type, path and API level in the guides that no longer
+matches the SDK.
 
 ## Where to look
 

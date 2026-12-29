@@ -9,9 +9,12 @@
     "default_language": "en",
     "meta": {
       "name":        { "en": "Starter",                 "de": "Starter" },
-      "description": { "en": "A commented hello-world.", "de": "Ein kommentiertes Hallo-Welt." }
+      "description": { "en": "A commented counter to build on.", "de": "Ein kommentierter Zähler als Vorlage." }
     },
-    "strings": {}
+    "strings": {
+      "title": { "en": "Counter",                "de": "Zähler" },
+      "keys":  { "en": "[2/8] +/-  [0] Reset  [N] Back", "de": "[2/8] +/-  [0] Null  [N] Zurück" }
+    }
   },
   "capabilities": {
     "ui_exclusive": false

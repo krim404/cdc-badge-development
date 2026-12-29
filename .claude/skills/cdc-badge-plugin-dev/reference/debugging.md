@@ -33,6 +33,13 @@ tab in the bottom panel - pick the badge's port, set baud **115200**, click
 - **Windows:** find the COM number in Device Manager (Ports), then connect with
   **PuTTY** (Connection type: Serial, e.g. `COM5`, speed `115200`) or any serial terminal.
 
+## The badge asks for a PIN
+
+The badge asks for its PIN before it takes an upload. Type it when asked, or set
+`BADGE_PIN` in the environment. There is **no default PIN**: the owner chose it at
+the first start. If it is rejected, ask the owner; never try other PINs, wrong
+attempts lock the badge.
+
 ## Does it load and start?
 
 ```sh
@@ -44,7 +51,7 @@ Over serial you can also send `PLUGIN INFO <id>` (caps, api level, memory) and
 `PLUGIN DEBUG` (toggle extra plugin debug logging). Common **load rejections**
 (shown on flash / in the log):
 
-- "plugin needs host API 0.9.4, firmware provides ..." → update the badge firmware: the
+- "plugin needs host API 0.9.4, firmware provides ..." → update the badge to firmware 0.9.5 or newer: the
   build embeds the level of the vendored SDK, so lowering `host_api_level_min` does not help.
 - invalid manifest → check `meta.json` against `vendor/cdc-badge-plugins/docs/manifest_schema.md`.
 - plugin too large → shrink the wasm / `linear_memory_kb`; "module starts with
@@ -56,7 +63,7 @@ Over serial you can also send `PLUGIN INFO <id>` (caps, api level, memory) and
 `python3 tools/badge.py emulate <name>` runs the plugin against the firmware's
 own host API bodies (level 0.9.4), WAMR and drawing stack; frames are
 pixel-identical to the e-paper. `--headless --keys 1,2,Y,N! --frames out/`
-scripts a run (`N!` = long N, cancels the top modal or view), `--cmd "<args>"`
+scripts a run, and a PNG per screen lands in `out/` (`N!` = long N, cancels the top modal or view), `--cmd "<args>"`
 runs `PLUGIN CMD` and prints the `| ` reply lines and the status line, and the
 terminal of an interactive run is a serial-like console (`help`).
 
@@ -76,7 +83,7 @@ terminal of an interactive run is a serial-like console (`help`).
   `lock` locks the badge, so a frame or a pin edge can start it
   (`--keys "C,scan:hello"`, `--keys "L,scan:hello,wait:1000,Y"`).
 - Speech output: `--speech` prints what the badge says about each view.
-- `key_access` asks on the emulator screen; the badge PIN is `123456`, and there is
+- `key_access` asks on the emulator screen; the PIN of the emulated badge is `123456`, and there is
   no SSH key.
 - Stubbed (`HOST_ERR_NOT_SUPPORTED`, logged): Bluetooth, pixel strip, USB CDC.
   Badge-to-badge messages are JSON files under `<data>/msg/out/`.

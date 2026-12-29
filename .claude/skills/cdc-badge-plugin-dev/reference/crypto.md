@@ -4,8 +4,8 @@ Four SDK families. **`crypto`** (software AEAD/hash/codecs) and **`random`** nee
 no capability; **`secure_element`** needs a named `ecc` capability and **`key_access`** its own. Sources of
 truth: `vendor/cdc-badge-plugins/sdk/cdc-badge-plugin/src/{crypto,secure_element,key_access,random}.rs`
 and the `host_*` C signatures in `host_api.h`. Open those for the exact bytes; the
-signatures below are the Rust wrappers. No example plugin exercises these families,
-so every snippet is illustrative.
+signatures below are the Rust wrappers. The vendored plugin `sdk_probe` calls all of
+them; `matrix` uses `crypto`, `ssh` and `qr_totp` use `key_access`.
 
 Capability rules live in `capabilities-and-lifecycle.md`. For the persistent secret
 store (R-Memory) see `storage.md`. The OS already ships a password vault and TOTP
@@ -38,7 +38,7 @@ crypto::hex_decode(text: &str)     -> Result<Vec<u8>>;  // case-insensitive
 key/iv/tag length before touching the hardware.
 
 ```rust
-// illustrative (SDK crypto.rs), no demo plugin
+// illustrative (SDK crypto.rs)
 let key = {
     let mut k = [0u8; 32];
     random::fill(&mut k)?;            // 32-byte key
@@ -78,9 +78,9 @@ secure_element::fw_version() -> Result<([u8; 4], [u8; 4])>;        // (riscv, sp
 ```
 
 ```rust
-// illustrative (SDK secure_element.rs), no demo plugin
+// illustrative (SDK secure_element.rs)
 use cdc_badge_plugin::secure_element::{self as se, Curve};
-if !se::exists("signing") {
+if !se::exists("signing")? {
     se::generate("signing", Curve::P256)?;       // "signing" must be in capabilities.ecc
 }
 let pk  = se::pubkey("signing", Curve::P256)?;   // 64 bytes
@@ -129,7 +129,7 @@ entropy is acceptable - it returns `Err` rather than falling back. `u32` uses `f
 so it shares the same fallback behaviour.
 
 ```rust
-// illustrative (SDK random.rs), no demo plugin
+// illustrative (SDK random.rs)
 let mut nonce = [0u8; 12];
 random::fill(&mut nonce)?;
 let mut key = [0u8; 32];

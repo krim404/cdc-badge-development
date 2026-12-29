@@ -32,6 +32,12 @@ jobs:
       - name: Bootstrap the toolchain (host-native, same on every OS)
         run: python scripts/setup.py
 
+      - name: Check the guides against the vendored SDK
+        run: python scripts/check_guides.py
+
+      - name: Test the badge tool
+        run: python -m unittest discover -s tools/tests
+
       - name: Build the example plugin
         run: python tools/badge.py build starter
 

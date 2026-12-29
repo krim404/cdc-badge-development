@@ -14,6 +14,32 @@ the `idx`/`user_data` contract per view, and the rest of each family - see the
 reference pages: `ui-views.md`, `canvas.md`, `storage.md`, `connectivity.md`,
 `hardware.md`, `crypto.md`, `system.md` (indexed in `host-api-map.md`).
 
+The snippets use `?`, so they belong into a function that returns
+`cdc_badge_plugin::Result<()>`; an exported hook calls it as
+`log::if_err(TAG, my_function());`. `plugins/starter` shows the pattern.
+
+## Which plugin shows what
+
+Read or run the closest one first (`badge emulate <name>`):
+
+| You want | Look at |
+|----------|---------|
+| canvas, keys, stored value, translations | `plugins/starter` |
+| every canvas feature: shades, tweens, sprites, layers, frame sequence | `examples/canvas_demo` |
+| a game loop with sprites and high scores | the vendored plugin `snake` |
+| animated text effects | the vendored plugin `name_badge` |
+| tape and function menu, files | `examples/sci_calc` |
+| HTTP fetch and a list | `examples/news_feed` |
+| large download, search, alarms, badge-to-badge | the vendored plugin `congress` |
+| short messages between badges | `examples/mini_messenger` |
+| scanner on the UART, plugin trigger, QR code, vCard, 2FA entry | the vendored plugin `qr_totp` |
+| LED and button on Grove, pin trigger | `examples/grove_blink` |
+| LED strip in the background | the vendored plugin `grove_led` |
+| TCP server on the badge | the vendored plugin `webserver` |
+| TCP client protocol | `examples/gpio_mqtt` |
+| a function for other plugins | the vendored plugin `thermo_printer` |
+| one call of every SDK function | the vendored plugin `sdk_probe` |
+
 ## Plugin state across hooks
 
 Lifecycle hooks are separate calls, so persistent state lives in a `static`. WASM
@@ -41,7 +67,7 @@ so build owned strings with `alloc::format!` after `extern crate alloc;`:
 
 ```rust
 let label = alloc::format!("{:02}:{:02}", minutes, seconds);
-ui::push_toast(&label, ui::UI_ICON_SUCCESS, 1500);
+ui::push_toast(&label, ui::UI_ICON_SUCCESS, 1500)?;
 ```
 
 Use `alloc::format!` for numbers and dynamic text; do not hand-roll byte arrays.
@@ -49,8 +75,8 @@ Use `alloc::format!` for numbers and dynamic text; do not hand-roll byte arrays.
 ## Toast / info box
 
 ```rust
-ui::push_toast("Saved!", ui::UI_ICON_SUCCESS, 1500);     // text, icon, ms
-ui::push_info("Received", &text);                        // title, body (scrollable)
+ui::push_toast("Saved!", ui::UI_ICON_SUCCESS, 1500)?;    // text, icon, ms
+ui::push_info("Received", &text)?;                       // title, body (scrollable)
 ```
 
 ## A menu (list view)
@@ -68,7 +94,7 @@ ui::ListBuilder::new("Messenger")
     .on_select(ACT_MENU)
     .item("Send",  ITEM_SEND,  ui::UI_ICON_PLAY)
     .item("Inbox", ITEM_INBOX, ui::UI_ICON_INFO)
-    .push();                                  // terminal: push() (or replace())
+    .push()?;                                 // terminal: push() (or replace())
 
 #[no_mangle]
 pub extern "C" fn plugin_on_action(action_id: u32, _idx: u32, user_data: u32) -> i32 {
@@ -95,31 +121,34 @@ const ACT_KEY: u32 = 1;
 
 #[no_mangle]
 pub extern "C" fn plugin_on_enter() -> i32 {
-    canvas::push("", ACT_KEY, 0);             // title, key-action id, user_data
-    canvas::set_footer("1-9 keys  *=back");
-    draw_face(true);                          // first paint: full refresh
+    log::if_err(TAG, open());
     0
 }
 
-fn draw_face(full: bool) {
-    let (w, h) = canvas::body_size();         // body area, below any title/header
-    let w = w as i16;
-    canvas::clear();
+fn open() -> Result<()> {
+    canvas::push("", ACT_KEY, 0)?;            // title, key-action id, widget-action id
+    canvas::set_footer("1-9 keys  N back")?;
+    draw_face(true)                           // first paint: full refresh
+}
 
-    canvas::set_font(canvas::FONT_BUILTIN).ok();
-    canvas::set_text_size(1);
-    canvas::draw_text(0, 0, "status line");   // y is the body top; copy these offsets
-    canvas::hline(0, 10, w);                  // divider
+fn draw_face(full: bool) -> Result<()> {
+    let (w, _h) = canvas::body_size()?;       // body area, below any title/header
+    let w = w as i16;
+    canvas::clear()?;
+
+    canvas::set_font(canvas::FONT_BUILTIN)?;
+    canvas::set_text_size(1)?;
+    canvas::draw_text(0, 0, "status line")?;  // y is the body top; copy these offsets
+    canvas::hline(0, 10, w)?;                 // divider
 
     // Shrink big text to fit the WIDTH (pick_font_that_fits checks width only -
     // keep your y-offsets inside the 128px-tall panel yourself).
     let font = canvas::pick_font_that_fits("123.45", w - 8,
-        &[canvas::FONT_BOLD_12PT, canvas::FONT_BOLD_9PT, canvas::FONT_BUILTIN])
-        .unwrap_or(canvas::FONT_BUILTIN);
-    canvas::set_font(font).ok();
-    canvas::draw_text_aligned(4, 26, w - 8, "123.45", canvas::ALIGN_RIGHT);
+        &[canvas::FONT_BOLD_12PT, canvas::FONT_BOLD_9PT, canvas::FONT_BUILTIN])?;
+    canvas::set_font(font)?;
+    canvas::draw_text_aligned(4, 26, w - 8, "123.45", canvas::ALIGN_RIGHT)?;
 
-    canvas::commit(full);                     // full=true: full refresh; false: partial
+    canvas::commit(full)                      // true: full refresh; false: partial
 }
 ```
 
@@ -135,27 +164,35 @@ key while the canvas is foreground - so you must handle the back key and pop, or
 user is stuck:
 
 ```rust
-pub extern "C" fn plugin_on_action(action_id: u32, key: u32, _ud: u32) -> i32 {
+#[no_mangle]
+pub extern "C" fn plugin_on_action(action_id: u32, _idx: u32, user_data: u32) -> i32 {
     if action_id == ACT_KEY {
-        if key == /* back */ { ui::pop(); return 0; }
-        // ... handle other keys, then redraw on change:
-        draw_face(false);
+        log::if_err(TAG, on_key(user_data as u8));   // the key is in user_data, not in idx
     }
     0
+}
+
+fn on_key(key: u8) -> Result<()> {
+    match key {
+        b'N' => ui::pop(),                    // back: without it the user is stuck
+        b'2' | b'8' => draw_face(false),      // changed something: redraw
+        _ => Ok(()),
+    }
 }
 ```
 
 For free text use a T9 input view and pull the result (full: `examples/mini_messenger`):
 
 ```rust
-ui::push_t9_input("Compose", None, 64, ACT_COMPOSE);     // title, initial, max, action
+ui::push_t9_input("Compose", None, 64, ACT_COMPOSE)?;    // title, initial, max, action
 // later, when ACT_COMPOSE fires:
 if let Ok(Some(text)) = ui::consume_input_text(64) { /* ... */ }
 ```
 
 ## Save / load settings (NVS)
 
-Per-plugin, namespaced; declare a `nvs_namespace` (`plg_*`) in `meta.json`.
+Private to the plugin, no capability needed. Store on leaving the screen, not on
+every key press.
 
 ```rust
 nvs::set_u32("count", 42)?;
@@ -184,14 +221,14 @@ msg::send_text_interactive_with(&text, msg::FLAG_PERSIST).ok();
 pub extern "C" fn plugin_on_action(action_id: u32, _idx: u32, _ud: u32) -> i32 {
     if action_id == ACT_RECEIVED {
         if let Ok((_mime, text)) = msg::consume_text(msg::PAYLOAD_MAX) {
-            ui::push_info("Received", &text);
+            log::if_err(TAG, ui::push_info("Received", &text));
         }
     }
     0
 }
 
 pub extern "C" fn plugin_deinit() -> i32 {
-    msg::unregister_handler("text/plain"); 0
+    let _ = msg::unregister_handler("text/plain"); 0
 }
 ```
 
@@ -201,7 +238,7 @@ The dialog pops itself before firing - do **not** pop again (see `pitfalls.md`).
 
 ```rust
 const ACT_DEL: u32 = 4;
-ui::push_confirm("Delete all?", ui::UI_ICON_ALERT, ACT_DEL);
+ui::push_confirm("Delete all?", ui::UI_ICON_ALERT, ACT_DEL)?;
 
 // in plugin_on_action(ACT_DEL, _idx, user_data):
 if user_data == 1 { /* Y: delete */ } else { /* N: cancelled */ }
@@ -216,7 +253,7 @@ const ACT_BRIGHT: u32 = 6;
 ui::SliderBuilder::new("Brightness")
     .range(0, 100).initial(50).step(5).unit("%")
     .on_save(ACT_BRIGHT)
-    .push();
+    .push()?;
 
 // in plugin_on_action(ACT_BRIGHT, _idx, user_data):
 if user_data == 1 {                       // 1 = confirmed, 0 = cancelled
@@ -232,7 +269,7 @@ const ID_STOP: u32 = 50;
 ui::ContextMenuBuilder::new("Options")
     .on_select(ACT_CTX)                       // -> on_action(ACT_CTX, position, item_id)
     .item("Stop", ID_STOP, ui::UI_ICON_REMOVE)
-    .push();                                  // cancel auto-pops, fires nothing
+    .push()?;                                 // cancel auto-pops, fires nothing
 ```
 
 ## Fetch once over HTTP and show it
@@ -246,7 +283,7 @@ let req = http::Request::open(http::GET, "https://example.com/feed.json", 8000)?
 req.header("Accept", "application/json")?;
 if req.perform()? == 200 {
     let body = req.read_to_string()?;         // UTF-8, streamed in chunks
-    ui::push_info("Feed", &body);
+    ui::push_info("Feed", &body)?;
 }   // request closed on drop
 ```
 

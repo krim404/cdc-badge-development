@@ -17,8 +17,14 @@ just works.
 > something may break, not run correctly, or behave unexpectedly, and it may well
 > be the upstream platform rather than your plugin. The `vendor/` submodules are
 > pinned to a known state; update them deliberately, and report genuine platform
-> bugs upstream. Plugins built here need a badge firmware with host API level
-> 0.9.4 or newer (the level `PLUGIN INFO` reports, not the firmware version).
+> bugs upstream.
+
+> **Firmware 0.9.5 or newer.** Plugins built here use host API level 0.9.4, which
+> firmware 0.9.5 introduced. An older badge refuses them with "plugin needs host
+> API 0.9.4". Update it in the browser with the
+> [firmware web flasher](https://krim404.github.io/cdc-badge-os/flasher/). The first
+> start of 0.9.5 empties the storage for plugins and files: copy your files first
+> and install your plugins again afterwards.
 
 ## ▶ Start here
 
@@ -53,10 +59,10 @@ Your code lives in **`plugins/hello/src/lib.rs`**.
 
 The repo ships an **off-device emulator** that runs your plugin against the
 real firmware drawing stack and host API - what you see is pixel-identical to
-the e-paper. Build it once, then iterate without hardware:
+the e-paper. It needs CMake and a C++ compiler (the setup says what is missing);
+the first run builds it, which takes some minutes:
 
 ```sh
-cmake -S emulator -B emulator/build && cmake --build emulator/build
 python3 tools/badge.py emulate hello          # opens a window; keys 0-9/Y/N + arrows
 python3 tools/badge.py emulate hello --headless --keys 1,2,Y --frames out/
 ```
@@ -79,13 +85,15 @@ learners.
 
 The badge is an **ESP32-S3** with a **2.9" e-paper screen (296×128)**, a **12-key
 keypad** (T9 text entry), **BLE + USB**, a **TROPIC01 secure element** (it's a
-crypto badge), ~8 MB PSRAM but tight internal RAM, 16 MB flash, and a **2 MB**
-storage area shared by all plugins. That shapes what is fun to build: e-paper redraws are slow (~0.1-0.3 s) so avoid animation and redraw only
-on change; plugins run as WebAssembly on a small chip so keep the work light; the
-network is modest. Good fits: a name tag, counters, dice, a small status view, a
-single fetch, **badge-to-badge messages** - things the badge does not already do
-(it ships TOTP, a password vault, a clock and vCard exchange). The skill knows
-these limits and will tell you if an idea won't fit - see `EASY.md` → "Ideas to try".
+crypto badge), ~8 MB PSRAM but tight internal RAM, 16 MB flash, and a **6 MB**
+storage area shared by all plugins. That shapes what is fun to build: an e-paper
+redraw takes 0.1 to 0.3 s, so redraw on change and leave movement to the
+firmware's tweens and sprites (at most 5 steps a second); plugins run as
+WebAssembly on a small chip, so keep the work light; the network is modest.
+Good fits: counters, dice, turn-based and slow arcade games, a small status view,
+a single fetch, a QR code, **badge-to-badge messages**, a scanner, sensor or LED
+strip on the Grove port. The badge already ships TOTP, a password vault, a clock
+and vCard exchange. See `EASY.md` → "Ideas to try".
 
 ## What's inside
 
@@ -94,7 +102,8 @@ these limits and will tell you if an idea won't fit - see `EASY.md` → "Ideas t
 | `scripts/setup.py` | One-command, cross-platform toolchain setup |
 | `tools/badge.py` | The `badge` command: new/build/test/emulate/flash/monitor |
 | `emulator/` | Off-device emulator: run plugins without a badge ([guide](./emulator/README.md)) |
-| `plugins/starter/` | A commented, test-ready example plugin |
+| `plugins/starter/` | A commented, test-ready example plugin: a counter with screen, keys, storage and translations |
+| `scripts/check_guides.py` | Checks that the guides match the vendored SDK |
 | `.claude/skills/`, `.agents/skills/` | The AI plugin-dev skill + Spec Kit commands |
 | `knowledge/index.md` | Links into the vendored SDK, host API and firmware docs |
 | `vendor/` | The firmware and plugin SDK (git submodules, updatable) |

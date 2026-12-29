@@ -24,7 +24,7 @@ redraw + `commit(false)` on the same view.
 
 ```rust
 canvas::push(title, key_action_id, widget_action_id);  // title "" = no header bar
-let (w, h) = canvas::body_size();                       // drawable area in px (below header)
+let (w, h) = canvas::body_size()?;                      // drawable area in px (below header)
 canvas::set_footer(hint);                               // footer hint text
 canvas::clear();                                        // queue-erase body to white
 // ... draw calls (queued) ...
@@ -79,7 +79,8 @@ All coordinates are `i16`, relative to the canvas body top-left.
 Draw calls can be grouped into named **elements** that are moved, hidden or
 removed afterwards - the host replays the retained display list with the
 element's offset applied, so a frame update is two calls instead of a full
-redraw. This is the intended way to animate on the canvas.
+redraw. This is the base of every movement on the canvas: the plugin moves an
+element itself as below, or hands it to a tween (`graphics.md`).
 
 ```rust
 canvas::elem_begin(elem_id: u32) -> Result<()>;  // start tagging draw calls (creates elem)
@@ -98,7 +99,8 @@ Contract:
   next `commit`.
 - `elem_begin` on an existing id appends more draw calls to that element.
   To change an element's content (e.g. a counter text), `elem_remove` +
-  `elem_begin` + redraw it - arena space is compacted, so this is cheap and safe
+  `elem_begin` + redraw it (or `elem_clear`, which keeps its offset, layer and
+  tweens) - arena space is compacted, so this is cheap and safe
   to repeat.
 - Display list capacity is shared with untagged draws: 96 commands, 2 KB text
   arena, 8 KB bitmap arena per canvas.
@@ -123,7 +125,8 @@ when the value/scene is static.
 
 ## Frame sequences (firmware-paced flip-book)
 
-For a short fixed animation (a pulse, a padlock, a loading figure) hand the
+For movement of parts of the screen use tweens and sprites (`graphics.md`). For a
+short fixed animation (a pulse, a padlock, a loading figure) hand the
 firmware a set of 1-bpp frames and let it play them; it owns the pacing and the
 refreshes. The sequence keeps its total time: a panel slower than the frame
 time skips overdue frames, the final frame always shows.

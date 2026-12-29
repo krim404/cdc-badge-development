@@ -7,16 +7,18 @@ Capability gating and the `Result`/`Option`/`Error` model are in
 
 | Family | Module | Capability | Scope |
 |--------|--------|-----------|-------|
-| NVS key-value | `nvs` | none (needs `nvs_namespace`) | private namespace |
-| vFAT files | `fs` | `vfat` | private folder on the shared 2 MB partition |
+| NVS key-value | `nvs` | none | private namespace |
+| vFAT files | `fs` | `vfat` | private folder on the shared 6 MB partition |
 | TROPIC01 R-Memory | `rmem` | `rmem: ["name"]` (needs `nvs_namespace`) | named slot, shared pool |
 
 ## NVS key-value
 
 Module `nvs`. Source of truth: `vendor/cdc-badge-plugins/sdk/cdc-badge-plugin/src/nvs.rs`.
-Always allowed, but the host routes every call into the plugin's own namespace, so
-a `nvs_namespace` MUST be declared in `meta.json`: `plg_`/`plugin_` prefix,
-`[a-z0-9_]`, ≤15 chars. No cross-plugin or firmware access.
+Always allowed; the host routes every call into the plugin's own namespace, which is
+`plg_<id>` cut to 15 characters. Declare `nvs_namespace` in `meta.json` only for
+another name (it must start with that prefix, `[a-z0-9_]`, ≤15 chars) or when the
+plugin uses `rmem`. No cross-plugin or firmware access. Flash wears out: store on
+leaving a screen, not on every key press.
 
 ```rust
 nvs::get_blob(key: &str, max_len: usize) -> Result<Option<Vec<u8>>>;
@@ -57,6 +59,8 @@ fs::remove(name: &str) -> Result<()>;                    // Err if missing
 fs::size(name: &str) -> Result<Option<usize>>;                   // Ok(None) if absent
 fs::list(max_bytes: usize) -> Result<Vec<String>>;
 fs::view(name: &str) -> Result<()>;                      // open in on-screen text viewer
+fs::view_markdown(name: &str) -> Result<()>;             // formatted, with links to files of the folder
+fs::view_image(name: &str) -> Result<()>;                // PNG or JPEG in the image viewer
 ```
 
 `view` opens the file in the same scrollable text view the file explorer uses,

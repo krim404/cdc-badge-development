@@ -431,8 +431,9 @@ target_compile_definitions(emulator_core PUBLIC
 if(WIN32)
     # Keep windows.h from leaking macros (ERROR from wingdi breaks the
     # vendored ServiceState enum; min/max break std usage).
+    # MinGW declares localtime_r only with the POSIX thread-safe functions on.
     target_compile_definitions(emulator_core PUBLIC
-        WIN32_LEAN_AND_MEAN NOGDI NOMINMAX)
+        WIN32_LEAN_AND_MEAN NOGDI NOMINMAX _POSIX_THREAD_SAFE_FUNCTIONS=200112L)
 endif()
 
 target_link_libraries(emulator_core PUBLIC

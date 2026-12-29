@@ -73,7 +73,8 @@ desktop.ini
 !.claude/**
 
 # --- Emulator runtime sandboxes and agent scratch ---
-# (after the .claude re-include: the lock file must stay ignored)
+# (after the .claude re-include: these files must stay ignored)
+.DS_Store
 .emu-data/
 .pi/
 .claude/scheduled_tasks.lock

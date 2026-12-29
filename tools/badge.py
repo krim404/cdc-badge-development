@@ -4,6 +4,7 @@
     python tools/badge.py new   <name>     # create a new, test-ready plugin
     python tools/badge.py build <name>     # compile to an optimised .wasm
     python tools/badge.py test  <name>     # run host-side unit tests (TDD)
+    python tools/badge.py emulate <name>   # build + run without a badge
     python tools/badge.py flash <name>     # build + upload to a connected badge
     python tools/badge.py monitor          # stream the badge's serial log
     python tools/badge.py list|start|stop|delete ...
@@ -20,8 +21,10 @@ Design notes for the curious student:
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -38,12 +41,26 @@ WASM_TARGET = "wasm32-unknown-unknown"
 WASM_OPT_FLAGS = ["-Oz", "--enable-bulk-memory", "--enable-nontrapping-float-to-int"]
 BINARYEN_VERSION = "version_119"
 BAUD = 115200
+# Plugin ids: the badge derives file names and the NVS namespace from them.
+PLUGIN_NAME = re.compile(r"[a-z][a-z0-9_]{0,30}")
+FIRMWARE = ROOT / "vendor" / "cdc-badge-os"
+# Firmware submodules that the emulator compiles, relative to FIRMWARE.
+EMULATOR_SUBMODULES = ("components/Adafruit-GFX", "components/CalEPD",
+                       "components/wamr_runtime/wasm-micro-runtime")
 
 
 def fail(msg: str) -> "NoReturn":  # type: ignore[name-defined]
     """Print a clear error and exit non-zero (so CI and agents notice)."""
     print(f"error: {msg}", file=sys.stderr)
     sys.exit(1)
+
+
+def run(cmd: list[str], problem: str, **kw) -> None:
+    """Show and run a command; end with `problem` when it fails. The command's
+    own output says what is wrong, so no Python traceback follows it."""
+    print("   $", " ".join(cmd), flush=True)
+    if subprocess.run(cmd, **kw).returncode != 0:
+        fail(problem)
 
 
 def find(tool: str, *fallbacks: Path) -> str:
@@ -116,24 +133,16 @@ def wasm_opt() -> str:
     return find("wasm-opt", local)
 
 
-def manifest(name: str) -> Path:
-    p = PLUGINS / name / "Cargo.toml"
-    if not p.exists():
-        fail(f"no plugin {name!r} in plugins/. Create one with: badge new {name}")
-    return p
-
-
 def upload(args: list[str], pin: str | None, port: str | None) -> None:
     """Invoke the firmware's upload.py with the current Python (has pyserial)."""
     if not UPLOAD_PY.exists():
         fail("vendor submodules missing. Run: python scripts/setup.py")
     cmd = [sys.executable, str(UPLOAD_PY), *args]
-    if pin:
-        cmd += ["--pin", pin]
     if port:
         cmd += ["--port", port]
-    print("   $", " ".join(cmd))
-    subprocess.run(cmd, check=True)
+    # The PIN goes through the environment: arguments show up in process lists.
+    env = {**os.environ, "BADGE_PIN": pin} if pin else None
+    run(cmd, "the badge tool reported an error, see the lines above", env=env)
 
 
 # --------------------------------------------------------------------------- #
@@ -141,6 +150,9 @@ def upload(args: list[str], pin: str | None, port: str | None) -> None:
 # --------------------------------------------------------------------------- #
 def cmd_new(a: argparse.Namespace) -> None:
     """Copy the test-ready starter so every new plugin ships with a test."""
+    if not PLUGIN_NAME.fullmatch(a.name):
+        fail(f"{a.name!r} is no valid plugin name: use lower-case letters, digits "
+             "and _, start with a letter, at most 31 characters")
     dst = PLUGINS / a.name
     if dst.exists():
         fail(f"plugins/{a.name} already exists")
@@ -176,13 +188,13 @@ def build_wasm(plugin_dir: Path, name: str) -> Path:
     cargo_toml = plugin_dir / "Cargo.toml"
     if not cargo_toml.exists():
         fail(f"no Cargo.toml in {plugin_dir}")
-    run = [cargo(plugin_dir), "build", "--release", "--target", WASM_TARGET,
-           "--manifest-path", str(cargo_toml)]
-    print("   $", " ".join(run))
+    build = [cargo(plugin_dir), "build", "--release", "--target", WASM_TARGET,
+             "--manifest-path", str(cargo_toml)]
     # Run inside the plugin directory: cargo reads the .cargo/config.toml there
     # or in a parent (the shadow stack size that keeps the initial linear
     # memory within the manifest's linear_memory_kb).
-    subprocess.run(run, check=True, env=rust_env(plugin_dir), cwd=plugin_dir)
+    run(build, f"{name} did not compile, see the lines above",
+        env=rust_env(plugin_dir), cwd=plugin_dir)
     # A standalone plugin (no cargo workspace) puts its build output under its
     # own directory, next to its Cargo.toml - not the repo root. Vendored
     # examples share one workspace target dir at the vendor repo root.
@@ -197,8 +209,7 @@ def build_wasm(plugin_dir: Path, name: str) -> Path:
     DIST.mkdir(exist_ok=True)
     out = DIST / f"{name}.wasm"
     opt = [wasm_opt(), *WASM_OPT_FLAGS, str(raw), "-o", str(out)]
-    print("   $", " ".join(opt))
-    subprocess.run(opt, check=True)
+    run(opt, "wasm-opt failed, see the lines above")
     print(f"built {out}")
     return out
 
@@ -217,25 +228,36 @@ def cmd_build(a: argparse.Namespace) -> Path:
 
 def cmd_test(a: argparse.Namespace) -> None:
     """Run the plugin's host-side unit tests (the TDD loop)."""
-    run = [cargo(), "test", "--manifest-path", str(manifest(a.name))]
-    print("   $", " ".join(run))
-    subprocess.run(run, check=True, env=rust_env())
+    src_dir, _, _ = resolve_plugin(a.name)
+    if src_dir is None:
+        fail(f"{a.name} is a .wasm path - nothing to test")
+    run([cargo(src_dir), "test", "--manifest-path", str(src_dir / "Cargo.toml")],
+        f"the tests of {src_dir.name} failed, see the lines above",
+        env=rust_env(src_dir), cwd=src_dir)
 
 
 def cmd_flash(a: argparse.Namespace) -> None:
-    """Build if needed, upload to the badge, optionally start and watch logs."""
-    wasm = DIST / f"{a.name}.wasm"
-    if not wasm.exists() or a.rebuild:
-        cmd_build(a)
-    meta = PLUGINS / a.name / "meta.json"
-    upload(["--wasm", str(wasm), "--meta", str(meta)], a.pin, a.port)
+    """Build, upload to the badge, optionally start and watch logs."""
+    src_dir, wasm, meta = resolve_plugin(a.name)
+    if src_dir is not None and (not a.no_build or not wasm.exists()):
+        build_wasm(src_dir, src_dir.name)
+    plugin_id = json.loads(meta.read_text(encoding="utf-8"))["id"]
+    pin = a.pin or os.environ.get("BADGE_PIN")
+    if a.start and not pin and sys.stdin.isatty():
+        # Upload and start are two sessions: ask once for both.
+        pin = getpass.getpass("Badge PIN (empty: no AUTH): ")
+    args = ["--wasm", str(wasm), "--meta", str(meta)]
+    lang = meta.with_name(f"{plugin_id}.lang.json")
+    if lang.exists():
+        args += ["--lang", str(lang)]
+    upload(args, pin, a.port)
     if a.start:
         # --start is a separate upload.py invocation (its own argument group).
-        upload(["--start", a.name], a.pin, a.port)
+        upload(["--start", plugin_id], pin, a.port)
     # One clear completion line BEFORE the (blocking) monitor, so the job is
     # obviously finished even if the monitor is interrupted.
     done = "flashed and started" if a.start else "flashed"
-    print(f"Plugin '{a.name}' {done}. Run 'badge monitor' to see its log.")
+    print(f"Plugin '{plugin_id}' {done}. Run 'badge monitor' to see its log.")
     if a.monitor:
         _monitor(a.port, seconds=None, until=None)
 
@@ -311,22 +333,54 @@ def resolve_plugin(ref: str) -> tuple[Path | None, Path, Path]:
          f"(searched: {', '.join(str(s) for s in search)})")
 
 
+def build_emulator() -> None:
+    """Fetch the firmware sources the emulator needs, then build it.
+
+    CMake rebuilds only what changed, so an emulator of an older firmware does
+    not stay in use after a submodule update.
+    """
+    cmake = shutil.which("cmake")
+    if not cmake:
+        fail("cmake not found. Run: python scripts/setup.py (it says what to install)")
+    missing = [m for m in EMULATOR_SUBMODULES
+               if not any((FIRMWARE / m).glob("*"))]
+    if missing:
+        print("fetching the firmware sources for the emulator (first run only)")
+        run(["git", "-C", str(FIRMWARE), "submodule", "update", "--init", *missing],
+            "could not fetch them, see the lines above")
+    build = EMULATOR_DIR / "build"
+    steps = [[cmake, "--build", str(build), "--parallel"]]
+    if not (build / "CMakeCache.txt").exists():
+        configure = [cmake, "-S", str(EMULATOR_DIR), "-B", str(build)]
+        if sys.platform == "win32":
+            # The firmware is GCC code, Visual C++ (the CMake default) refuses it.
+            configure += ["-G", "Ninja", "-DCMAKE_C_COMPILER=gcc", "-DCMAKE_CXX_COMPILER=g++"]
+        steps.insert(0, configure)
+        print("building the emulator, the first time takes some minutes")
+    for step in steps:
+        result = subprocess.run(step, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True, errors="replace")
+        if result.returncode != 0:
+            print(result.stdout, file=sys.stderr)
+            fail("the emulator did not build, see the lines above and emulator/README.md")
+
+
 def emulator_binary() -> Path:
-    """Locate the emulator binary: $CDC_EMULATOR override, then the CMake
-    build tree (both single- and multi-config layouts)."""
+    """The emulator binary: $CDC_EMULATOR if set, else the up-to-date CMake
+    build (single- and multi-config layouts)."""
     override = os.environ.get("CDC_EMULATOR")
     if override:
         p = Path(override)
         if p.exists():
             return p
         fail(f"$CDC_EMULATOR points to {override}, which does not exist")
+    build_emulator()
     exe = "cdc-badge-emulator" + (".exe" if sys.platform == "win32" else "")
     build = EMULATOR_DIR / "build"
     for cand in (build / exe, build / "Release" / exe, build / "Debug" / exe):
         if cand.exists():
             return cand
-    fail("emulator binary not found. Build it first:\n"
-         "  cmake -S emulator -B emulator/build && cmake --build emulator/build")
+    fail(f"the emulator build left no {exe} in {build}")
 
 
 def cmd_emulate(a: argparse.Namespace) -> None:
@@ -395,7 +449,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     def with_serial(sp: argparse.ArgumentParser) -> None:
         sp.add_argument("--port", help="serial port (auto-detected if omitted)")
-        sp.add_argument("--pin", help="badge PIN for AUTH, if required")
+        sp.add_argument("--pin", help="badge PIN; better set $BADGE_PIN or type it when asked")
 
     sp = sub.add_parser("new", help="create a new test-ready plugin")
     sp.add_argument("name")
@@ -410,10 +464,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.set_defaults(func=cmd_test)
 
     sp = sub.add_parser("flash", help="build + upload a plugin to the badge")
-    sp.add_argument("name")
+    sp.add_argument("name", help="plugin name (plugins/, vendored examples) or a .wasm path")
     sp.add_argument("--start", action="store_true", help="start the plugin after upload")
     sp.add_argument("--monitor", action="store_true", help="stream logs after flashing")
-    sp.add_argument("--rebuild", action="store_true", help="force a rebuild first")
+    sp.add_argument("--no-build", action="store_true", help="upload the existing .wasm")
     with_serial(sp)
     sp.set_defaults(func=cmd_flash)
 

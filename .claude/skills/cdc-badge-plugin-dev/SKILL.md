@@ -17,10 +17,10 @@ under `vendor/`.
   functions the firmware calls.
 - It talks to the firmware **only** through the host API (a stable C ABI). The
   Rust SDK crate `cdc-badge-plugin` wraps it in safe modules:
-  `ui, log, time, power, nvs, i18n, event, keypad, cmd, sysinfo, random,`
-  `http, socket, wifi, ble, msg, fs, rmem, ecc, crypto, secure_element,`
-  `key_access, gpio, uart, spi, i2c, pwm/adc, sao, pixel_strip, canvas,`
-  `display, describe, lockscreen`.
+  `ui, canvas, anim, sprite, surface, qr, image, display, describe, i18n, log,`
+  `keypad, event, cmd, time, alarm, power, sysinfo, lifecycle, lockscreen, random,`
+  `nvs, fs, rmem, crypto, secure_element, key_access, wifi, http, socket, net, ble,`
+  `msg, vcard, feature, gpio, uart, spi, i2c, sao, pixel_strip, usb`.
 - **The UI is far more than the canvas.** Most plugins push ready-made host views -
   lists, sliders, context menus, toasts, Y/N confirms, info screens, T9/password/
   date/time/PIN/colour pickers - and never draw a pixel. The canvas is only for
@@ -42,9 +42,10 @@ sanity-check it against these limits and tell the student plainly if it is
 impractical - propose a version that fits instead:
 
 - **Display is a 2.9" E-Paper panel (Gdey029T94, 296×128).** A partial refresh
-  takes ~100-300 ms and the panel ghosts. No animation, no fast or continuous
-  redraws: redraw only when a shown value actually changes, at most ~1×/second,
-  partial refresh by default, full refresh sparingly (see `reference/pitfalls.md`).
+  takes ~100-300 ms and the panel ghosts. Redraw only when a shown value actually
+  changes, partial refresh by default, full refresh sparingly (`reference/pitfalls.md`).
+  For movement use host-driven tweens, sprites, a marquee or a frame sequence: the
+  firmware paces them, at most 5 steps a second (`reference/graphics.md`).
 - **`plugin_on_tick` fires every ~50 ms (~20×/second)** - it is NOT a redraw
   signal. Never draw every tick; throttle to real changes.
 - **WASM on an ESP32-S3 is slow.** Keep compute light - no heavy loops, big
@@ -53,7 +54,7 @@ impractical - propose a version that fits instead:
   is the real bottleneck. A plugin declares its WASM `linear_memory_kb`
   (16-4096 KB) as a hard cap that includes the initial memory (32 KiB stack
   plus data); keep buffers small. All plugins and any files they
-  store share a single **2 MB** vFAT partition; flash is 16 MB total.
+  store share a single **6 MB** vFAT partition; flash is 16 MB total.
 - **Network is modest/slow.** A small HTTP fetch occasionally is fine; large or
   frequent downloads are not, and WiFi must be brought up first (may be absent).
 - **Input is a 12-key keypad** (no touch) with **T9 text entry** (`ui::push_t9_input`);
@@ -63,11 +64,16 @@ impractical - propose a version that fits instead:
   slots) capabilities when a plugin genuinely needs a secret kept off plain flash
   (the OS already provides a password vault and TOTP, so don't rebuild those).
 
-Feasible: name tags, counters, dice/random pickers, small status views,
-fetch-once-then-render, periodic (per-minute) timers, badge-to-badge messages.
-Not feasible: animation, high frame rates, live graphs, heavy computation, large
+Feasible: counters, dice/random pickers, small status views, turn-based and slow
+arcade games, QR codes, fetch-once-then-render, periodic (per-minute) timers,
+badge-to-badge messages, a scanner, sensor or LED strip on the Grove port.
+Not feasible: more than 5 redraws a second, live graphs, heavy computation, large
 media. **Don't rebuild what the OS already ships** (TOTP, password vault,
 lock-screen clock, vCard contact exchange) - propose something new instead.
+
+**Firmware:** plugins built here need badge firmware 0.9.5 or newer (host API level
+0.9.4). An older badge refuses them; the user updates it with the firmware web
+flasher at <https://krim404.github.io/cdc-badge-os/flasher/>.
 
 ## Golden rules (always)
 
@@ -105,9 +111,16 @@ In a sandbox without USB passthrough (e.g. a container) you cannot flash from
 there. WebSerial does not avoid USB - it still needs the badge plugged in, just
 driven by a browser instead of the CLI. So the human opens the WebSerial
 webflasher in `vendor/cdc-badge-plugins/webflasher` in a browser on the physical
-machine the badge is plugged into. If the badge needs a PIN, add `--pin <pin>`
-(factory default `123456`); if it is rejected, ask the user for the PIN - never
-try other PINs, repeated wrong attempts lock the badge.
+machine the badge is plugged into.
+
+The badge asks for its PIN before it takes an upload. Type it when asked, or set
+`BADGE_PIN` in the environment. There is **no default PIN**: the owner chose it at
+the first start. If it is rejected, ask the owner; never try other PINs, wrong
+attempts lock the badge.
+
+`emulate` builds the emulator when needed. `emulate`, `build`, `test` and `flash`
+also take the vendored plugins by name (`emulate qr_totp --scanner`): run the one
+closest to the idea before writing code.
 
 ## Debugging & verifying
 
@@ -121,6 +134,8 @@ try other PINs, repeated wrong attempts lock the badge.
 - Full manual playbook (opening the serial port by hand on macOS/Linux/Windows or
   via the VS Code Serial Monitor, the `HOST_ERR_*` table, panics, bisecting):
   **`reference/debugging.md`**.
+- **Look at your screens yourself**: `emulate <name> --headless --keys 2,2,Y --frames out/`
+  writes a PNG per screen. Open them; they are what the e-paper shows.
 - **"Green" is not "renders correctly".** Passing host tests and a clean log do
   NOT prove the UI is right - layout and refresh bugs never appear in the log. For
   any canvas/UI plugin, **verify visually on the device**: text fits 296×128,
@@ -142,16 +157,19 @@ API reference by area (signatures + the per-view/per-call contracts):
   toasts/messages/confirms/info, T9/password/date/time/PIN/colour pickers, navigation,
   icons, speech output (`describe`), and the `idx`/`user_data` action-callback contract table.
 - **`reference/canvas.md`** - the plugin-drawn canvas: drawing primitives, fonts,
-  canvas widgets, and the key/widget event flow.
+  canvas widgets, elements, frame sequences, and the key/widget event flow.
+- **`reference/graphics.md`** - movement and pictures: tweens, sprites, marquee, shades,
+  layers, offscreen surfaces, QR codes, PNG/JPEG decoding.
 - **`reference/storage.md`** - `nvs`, `fs` (vFAT), `rmem`.
 - **`reference/connectivity.md`** - `wifi`, `http`, `socket`, `ble`, `msg`.
+- **`reference/sharing.md`** - `vcard`, `net` (a TCP server on the badge), `feature`
+  (use or provide a function of another plugin).
 - **`reference/hardware.md`** - `gpio`/`pwm`/`adc`, `uart`, `spi`, plugin triggers, `i2c`, `sao`, `pixel_strip`,
   low-level `display`, and the pin whitelist/blocklist.
 - **`reference/crypto.md`** - `crypto` (hashing/AES), `secure_element` (ECC),
   `key_access` (SSH login and 2FA entries with the user's consent), `random`.
 - **`reference/system.md`** - `time`, `power`, `event`, `i18n`, `keypad`, `cmd`,
-  `sysinfo`, `usb`, `lockscreen`, `log`.
-
+  `sysinfo`, `usb`, `lockscreen`, `log`, `alarm`.
 - **`reference/capabilities-and-lifecycle.md`** - capability gating, behavioral caps,
   hardware shortcuts, prerequisites, lifecycle hooks, and the `Result`/`Error` model.
 - **`reference/debugging.md`** - manual debugging playbook: open the serial log

@@ -27,7 +27,8 @@ background resident); view callbacks reach `plugin_on_action` on the next tick.
 | Pick a date / time-of-day | `push_date` / `push_time` |
 | Pick a colour | `push_color_picker` |
 | Pick a built-in icon | `push_icon_picker` |
-| Enter a numeric PIN (confirm gesture, value not returned) | `push_pin_entry` |
+| Enter a numeric PIN that the plugin checks | `push_pin_entry` |
+| Formatted text / a PNG or JPEG | `view_markdown` / `view_image` |
 | Draw your own layout / widgets | `canvas` (see `canvas.md`) |
 
 ## Keypad conventions (expected behaviour)
@@ -139,9 +140,20 @@ ui::push_pin_entry(title, max_len: u8, max_attempts: u8, action_id);       // nu
 
 - T9 / password: confirm fires `user_data = 1`, `idx` = entered length; read the text
   with `ui::consume_input_text(max_len)`. Cancel fires `user_data = 0`, nothing pending.
-- **PIN entry does NOT return the digits.** It fires confirm (`user_data = 1`,
-  `idx` = PIN length) or cancel (`user_data = 0`) only - it is a confirm gesture, not a
-  value-returning input. `max_attempts = 0` means unlimited.
+- **PIN entry** has nothing to do with the badge PIN: the plugin checks the digits.
+  Confirm fires `user_data = 1`; read them with `ui::consume_input_text`, then
+  **answer with `ui::pin_entry_result(correct)`**: the view stays open and takes no
+  key until then. `true` closes it, `false` shows "Wrong PIN". Cancel fires
+  `user_data = 0`, the last allowed wrong PIN `user_data = 2`; both close the view.
+  `max_len` is at most 8, `max_attempts = 0` means unlimited.
+
+```rust
+// in plugin_on_action(ACT_PIN, _idx, user_data):
+if user_data == 1 {
+    let pin = ui::consume_input_text(8)?.unwrap_or_default();
+    ui::pin_entry_result(pin_is_right(&pin))?;
+}
+```
 
 ## Pickers
 
@@ -162,6 +174,16 @@ ui::set_count(count: u16);                                // bubble on the plugi
 ```
 
 The icon ids are in the manifest docs; `canvas::draw_icon(x, y, id)` draws one.
+
+## Viewers
+
+```rust
+ui::view_markdown(text: &str) -> Result<()>;   // at most VIEW_MARKDOWN_MAX_BYTES (64 KB)
+ui::view_image(data: &[u8]) -> Result<()>;     // PNG or JPEG, at most VIEW_IMAGE_MAX_BYTES (512 KB)
+```
+
+The user leaves them with `N`. `fs::view_markdown` and `fs::view_image` open a file
+of the plugin folder.
 
 ## Reading input payloads
 
@@ -226,11 +248,12 @@ The single most error-prone area. What each view puts in `idx` vs `user_data`:
 | `push_color_picker` | `user_data = 1`, `idx` = `0xRRGGBB` | `user_data = 0` | `consume_input_int` |
 | `push_icon_picker` | `user_data = 1`, `idx` = icon id | `user_data = 0` | `consume_input_int` |
 | `push_t9_input` / `push_password` | `user_data = 1`, `idx` = length | `user_data = 0` | `consume_input_text` |
-| `push_pin_entry` | `user_data = 1`, `idx` = length | `user_data = 0` | (no value) |
+| `push_pin_entry` | `user_data = 1`, `idx` = length | `user_data = 0`, too many wrong PINs `2` | `consume_input_text`, then `pin_entry_result` |
 | canvas key / widget | see `canvas.md` | | |
 
-**Self-pop rule:** confirm/cancel/slider/picker/T9/PIN views **pop themselves before
-the action fires** - do NOT call `ui::pop()` in their handler. By contrast a list or
+**Self-pop rule:** confirm/slider/picker/T9 views **pop themselves before the action
+fires** - do NOT call `ui::pop()` in their handler, nor in that of the PIN entry,
+which closes on `pin_entry_result(true)`. By contrast a list or
 canvas you pushed stays up: you must pop it yourself (the canvas back-key footgun in
 `pitfalls.md`).
 

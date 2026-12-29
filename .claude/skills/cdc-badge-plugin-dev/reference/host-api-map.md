@@ -33,8 +33,8 @@ the pinned `vendor/` sources when they disagree.
 | `ui_views` | `ui` | none | toast/message/confirm/list/info; `ui::ListBuilder` |
 | `ui_desc` | `describe` | none | amend what speech output says about the plugin's view, announce events |
 | `ui_canvas` | `canvas` | none | pixel canvas view + key callback |
-| `canvas_anim`, `sprites` | `anim`, `sprite`, `canvas::frames_*` | none | tweens and sprites on canvas elements; firmware-paced frame sequences (`canvas.md`) |
-| `qr`, `image`, `surface` | `qr`, `image`, `surface` | none | QR encoding, PNG/JPEG decoding, offscreen 1-bpp surfaces |
+| `canvas_anim`, `sprites` | `anim`, `sprite`, `canvas::frames_*` | none | tweens and sprites on canvas elements; firmware-paced frame sequences (`graphics.md`, `canvas.md`) |
+| `qr`, `image`, `surface` | `qr`, `image`, `surface` | none | QR encoding, PNG/JPEG decoding, offscreen 1-bpp surfaces (`graphics.md`) |
 | `ui_lowlevel` | `display` | `display_lowlevel` | direct GFX primitives |
 | `i18n` | `i18n` | none | `tr_key`, `current_language` |
 | `events` | `event` | none | subscribe to EventBus with an action id |
@@ -58,7 +58,9 @@ Signatures, per-call contracts and a snippet per family:
 | Area | Page |
 |------|------|
 | Host-rendered views (lists, sliders, menus, dialogs, pickers, icons, speech output, callback contract) | `ui-views.md` |
-| Plugin-drawn canvas + widgets | `canvas.md` |
+| Plugin-drawn canvas + widgets, elements, frame sequences | `canvas.md` |
+| `anim`, `sprite`, `surface`, `qr`, `image`, shades and layers | `graphics.md` |
+| `vcard`, `net`, `feature` | `sharing.md` |
 | `nvs`, `fs` (vFAT), `rmem` | `storage.md` |
 | `wifi`, `http`, `socket`, `ble`, `msg` | `connectivity.md` |
 | `gpio`/`pwm`/`adc`, `uart`, `spi`, triggers, `i2c`, `sao`, `pixel_strip`, low-level `display`, pin policy | `hardware.md` |
@@ -67,13 +69,6 @@ Signatures, per-call contracts and a snippet per family:
 
 Capability, behavioral flags and lifecycle: `capabilities-and-lifecycle.md`.
 Copy-ready patterns: `codebook.md`.
-
-## Counts (rough surface size, for orientation)
-
-`host_ui_*` ~43, `host_view_*` ~30, `host_ble_*` ~27, `host_wifi_*` ~12,
-`host_msg_*` / `host_display_*` ~11 each, `host_nvs_*` ~9, `host_http_*` /
-`host_gpio_*` / `host_fs_*` / `host_pixel_*` ~8 each, plus crypto/secure-element,
-`host_rmem_*` ~6, `host_socket_*`/`host_ecc_*` ~5 each, events/time/etc.
 
 ## Forbidden (not exported to plugins, regardless of capability)
 

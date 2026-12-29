@@ -11,14 +11,26 @@ state machine, no SoC emulation.
 
 ```
 python scripts/setup.py                      # once: toolchain + submodules
-cmake -S emulator -B emulator/build
-cmake --build emulator/build --parallel
 python tools/badge.py emulate canvas_demo    # opens a window with the frame
 ```
 
+`badge emulate` fetches the firmware sources that the emulator compiles, builds it
+in `emulator/build` and brings that build up to date on every run. For a build with
+other options run CMake yourself once; the command keeps its settings:
+
+```
+git -C vendor/cdc-badge-os submodule update --init \
+  components/Adafruit-GFX components/CalEPD components/wamr_runtime/wasm-micro-runtime
+cmake -S emulator -B emulator/build -DEMULATOR_WINDOW=OFF
+cmake --build emulator/build --parallel
+```
+
+`CDC_EMULATOR=<path>` runs another binary, for example a downloaded one.
+
 The build applies the firmware's own patches to copies of the drawing
 libraries, so it needs the `patch` command (part of Git for Windows, of Xcode's
-command line tools and of `build-essential`). On Windows clone with
+command line tools and of `build-essential`). The firmware is GCC code: on Windows it
+needs MinGW GCC and Ninja, not Visual C++. Clone there with
 `git -c core.autocrlf=false clone ...`: the patches need LF line ends.
 
 Prebuilt, self-contained binaries are published per platform by the

@@ -85,9 +85,9 @@ def ensure_rust() -> None:
              "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y"])
         # rustup drops cargo/rustup into ~/.cargo/bin for this session.
         os.environ["PATH"] = str(Path.home() / ".cargo" / "bin") + os.pathsep + os.environ["PATH"]
-    # The pinned channel comes from vendor/cdc-badge-plugins/rust-toolchain.toml,
-    # which rustup honours automatically inside a plugin directory. We only have
-    # to make sure the WebAssembly target is installed.
+    # Plugins in plugins/ use the user's default toolchain. The vendored plugins
+    # pin theirs in rust-toolchain.toml; rustup installs it, target included, on
+    # first use.
     run(["rustup", "target", "add", "wasm32-unknown-unknown"])
     register_toolchain()
 
@@ -357,7 +357,10 @@ def ensure_cpp_toolchain() -> None:
     missing = []
     if not have("cmake"):
         missing.append("cmake")
-    if not (have("c++") or have("g++") or have("clang++") or have("cl")):
+    # The firmware is GCC code: on Windows Visual C++ does not compile it.
+    if sysname == "Windows":
+        missing += [tool for tool in ("gcc", "g++", "ninja") if not have(tool)]
+    elif not (have("c++") or have("g++") or have("clang++")):
         missing.append("a C++ compiler")
     if not have("patch"):
         missing.append("patch")
@@ -365,7 +368,7 @@ def ensure_cpp_toolchain() -> None:
         hints = {
             "Linux": "   sudo apt install build-essential cmake libsdl2-dev",
             "Darwin": "   xcode-select --install && brew install cmake sdl2",
-            "Windows": "   winget install Kitware.CMake Microsoft.VisualStudio.2022.BuildTools\n"
+            "Windows": "   winget install Kitware.CMake Ninja-build.Ninja BrechtSanders.WinLibs.POSIX.UCRT\n"
                        "   (patch is in usr\\bin of the Git for Windows folder: add that folder to PATH)",
         }
         print(f"   missing: {', '.join(missing)}. The emulator (badge emulate) "
